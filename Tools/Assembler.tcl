@@ -28,7 +28,7 @@ proc Assembler_init {} {
 	upvar #0 Assembler_config config
 	global LWDAQ_Info LWDAQ_Driver
 	
-	LWDAQ_tool_init "Assembler" "4.2"
+	LWDAQ_tool_init "Assembler" "4.3"
 	if {[winfo exists $info(window)]} {
 		raise $info(window)
 		return ""
@@ -75,25 +75,27 @@ proc Assembler_init {} {
 	return ""
 }
 
-proc Assembler_set_cpu {cpu} {
+proc Assembler_set_cpu {{cpu ""}} {
 	upvar #0 Assembler_config config
 	upvar #0 Assembler_info info
 
-	set config(cpu) $cpu
-	
+	if {$cpu != ""} {
+		set config(cpu) $cpu
+	} else {
+		set cpu $config(cpu)
+	}
+
 	$info(addr_menu) delete 0 100
 	foreach width [set info($cpu\_addr_width)] {
 		$info(addr_menu) add command -label $width \
 			-command [list set Assembler_config(addr_width) $width]
 	}
-	set config(addr_width) $info($cpu\_default_addr_width)
 
 	$info(format_menu) delete 0 100
 	foreach f [set info($cpu\_formats)] {
 		$info(format_menu) add command -label $f \
 			-command [list set Assembler_config(output_format) $f]
 	}
-	set config(output_format) $info($cpu\_default_format)
 }
 
 proc Assembler_load {} {
@@ -127,8 +129,6 @@ proc Assembler_load {} {
 			opcodes with syntax for $cpu processor."
 		LWDAQ_update
 	}
-	
-	Assembler_set_cpu [lindex $info(supported_cpus) 0]
 	
 	LWDAQ_print $info(text) "Done. \([clock format [clock seconds]]\)" $info(t_color)
 	LWDAQ_update
@@ -719,13 +719,11 @@ proc Assembler_assemble {{asm  ""}} {
 	
 	# Tidy up, we are done.
 	if {$index % $config(bytes_per_line) != 0} {LWDAQ_print $info(text)}
+	LWDAQ_print $info(text) "Generated [llength $assembled] instructions\
+		using $index program memory locations." $info(t_color)	
 	if {$config(ofn_write)} {
 		close $f
-		LWDAQ_print $info(text) "Generated $index code bytes,\
-			printed to screen, saved to \"$config(ofn)\"." $info(t_color)
-	} else {
-		LWDAQ_print $info(text) "Generated $index code bytes,\
-			printed to screen, not saved to disk." $info(t_color)	
+		LWDAQ_print $info(text) "Saved to \"$config(ofn)\"." $info(t_color)
 	}
 	LWDAQ_print $info(text) "Done. \([clock format [clock seconds]]\)\n" $info(t_color)
 	
@@ -945,7 +943,7 @@ proc Assembler_open {} {
 Assembler_init
 Assembler_open
 Assembler_load
-Assembler_set_cpu "OSR8"
+Assembler_set_cpu
 
 return ""
 
@@ -1054,24 +1052,23 @@ END_OSR8
 
 BEGIN_RMC5
 
-constant nop       : opcode_type := "00000"; -- 00 nop
-constant jp_nn     : opcode_type := "00001"; -- 01 jp nn
+constant jp_nn     : opcode_type := "00000"; -- 00 jp nn
+constant call_nn   : opcode_type := "00001"; -- 01 call nn
 constant jp_nz_nn  : opcode_type := "00010"; -- 02 jp nz,nn
 constant jp_z_nn   : opcode_type := "00011"; -- 03 jp z,nn
 constant jp_nc_nn  : opcode_type := "00100"; -- 04 jp nc,nn
 constant jp_c_nn   : opcode_type := "00101"; -- 05 jp c,nn
-constant call_nn   : opcode_type := "00110"; -- 06 call nn
-constant ret_cll   : opcode_type := "00111"; -- 07 ret
+constant ret_cll   : opcode_type := "00110"; -- 06 ret
+constant ret_int   : opcode_type := "00111"; -- 07 rti
 
-constant ret_int   : opcode_type := "01000"; -- 08 rti
-constant push_A    : opcode_type := "01001"; -- 09 push A
-constant pop_A     : opcode_type := "01010"; -- 0A pop A
-constant push_F    : opcode_type := "01011"; -- 0B push F
-constant pop_F     : opcode_type := "01100"; -- 0C pop F
-
-constant ld_m_A    : opcode_type := "01101"; -- 0D ld (nn),A
-constant ld_A_m    : opcode_type := "01110"; -- 0E ld A,(nn)
-constant ld_IX_A   : opcode_type := "01111"; -- 0F ld (IX),A
+constant push_A    : opcode_type := "01000"; -- 08 push A
+constant push_F    : opcode_type := "01001"; -- 09 push F
+constant push_IX   : opcode_type := "01010"; -- 0A push IX
+constant clr_iflg  : opcode_type := "01011"; -- 0B clri
+constant pop_A     : opcode_type := "01100"; -- 0C pop A
+constant pop_F     : opcode_type := "01101"; -- 0D pop F
+constant pop_IX    : opcode_type := "01110"; -- 0E pop IX
+constant set_iflg  : opcode_type := "01111"; -- 0F seti
 
 constant add_A_m   : opcode_type := "10000"; -- 10 add A,(nn)
 constant adc_A_m   : opcode_type := "10001"; -- 11 adc A,(nn)
@@ -1081,17 +1078,18 @@ constant sbc_A_m   : opcode_type := "10011"; -- 13 sbc A,(nn)
 constant and_A_m   : opcode_type := "10100"; -- 14 and A,(nn)
 constant or_A_m    : opcode_type := "10101"; -- 15 or A,(nn)
 constant xor_A_m   : opcode_type := "10110"; -- 16 xor A,(nn)
+constant clr_aflg  : opcode_type := "10111"; -- 17 clrf
 
-constant ld_A_IX   : opcode_type := "10111"; -- 17 ld A,(IX)
-constant ld_IX_nn  : opcode_type := "11000"; -- 18 ld IX,nn
-constant inc_IX    : opcode_type := "11001"; -- 19 inc IX
-constant dec_IX    : opcode_type := "11010"; -- 1A dec IX
+constant ld_A_m    : opcode_type := "11000"; -- 18 ld A,(nn)
+constant ld_A_IX   : opcode_type := "11001"; -- 19 ld A,(IX)
+constant ld_m_A    : opcode_type := "11010"; -- 1A ld (nn),A
+constant ld_IX_A   : opcode_type := "11011"; -- 1B ld (IX),A
 
-constant rl_A      : opcode_type := "11011"; -- 1B rl A
-constant rr_A      : opcode_type := "11100"; -- 1C rr A
-constant clr_aflg  : opcode_type := "11101"; -- 1D clrf
-constant clr_iflg  : opcode_type := "11110"; -- 1E clri
-constant set_iflg  : opcode_type := "11111"; -- 1F seti
+constant inc_IX    : opcode_type := "11100"; -- 1C inc IX
+constant dec_IX    : opcode_type := "11101"; -- 1D dec IX
+
+constant rl_A      : opcode_type := "11110"; -- 1E rl A
+constant rr_A      : opcode_type := "11111"; -- 1F rr A
 
 END_RMC5
 
