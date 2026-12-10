@@ -26,7 +26,7 @@ proc Telemetry_Manager_init {} {
 	upvar #0 Telemetry_Manager_config config
 	global LWDAQ_Info LWDAQ_Driver
 	
-	LWDAQ_tool_init "Telemetry_Manager" "1.7"
+	LWDAQ_tool_init "Telemetry_Manager" "1.8"
 	if {[winfo exists $info(window)]} {return ""}
 	
 	set config(ip_addr) "10.0.0.37"
@@ -80,6 +80,7 @@ proc Telemetry_Manager_init {} {
 	set info(at_batt) "3"
 	set info(at_conf) "4"
 	set info(at_ver) "5"
+	set info(at_runtime) "6"
 	
 	# Saved auxiliary message list.
 	set info(saved_aux) ""
@@ -698,6 +699,17 @@ proc Telemetry_Manager_monitor {} {
 			# Print version message.
 			Telemetry_Manager_print "Version:\
 				id=$device_id value=$db ts=$ts $now_time"
+		} elseif {$fa == $info(at_runtime)} {
+
+			# Set version number of a device in our list.
+			if {$n != 0} {
+				set info(dev$n\_hours) "$db"
+			}
+			
+			# Print version message.
+			Telemetry_Manager_print "Runtime:\
+				id=$device_id value=$db ts=$ts $now_time"
+
 		} else {
 			
 			# Report unknown auxiliary message.
