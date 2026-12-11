@@ -26,16 +26,22 @@ proc Telemetry_Manager_init {} {
 	upvar #0 Telemetry_Manager_config config
 	global LWDAQ_Info LWDAQ_Driver
 	
-	LWDAQ_tool_init "Telemetry_Manager" "1.9"
+	LWDAQ_tool_init "Telemetry_Manager" "1.10"
 	if {[winfo exists $info(window)]} {return ""}
 	
+	# Communication parameters.
 	set config(ip_addr) "10.0.0.37"
 	set config(driver_socket) "8"
 	set config(mux_socket) "1"
+	set config(default_id) "AA55"
+	set config(multicast_id) "FFFF"
 	
-	set config(rck_khz) "32.768"
-	set config(rck_divisor) "32"
+	# Device parameters.
+	set info(runtime_tick_s) "512"
+	set info(s_per_hr) "3600"
+	set info(hr_per_day) "24"
 
+	# Command transmission parameters.
 	set config(initiate_delay) "0.005"
 	set config(spacing_delay_A2037E) "0.0000"
 	set config(spacing_delay_A2071E) "0.0014"
@@ -47,35 +53,12 @@ proc Telemetry_Manager_init {} {
 	set config(tm_element) "2"
 	set config(checksum_preload) "1111111111111111"
 	set config(log_enable) "0"
-	set config(log_file) "~/Desktop/Telemetry_Manager_Log.txt"
+	set config(log_file) "~/Desktop/Telemetry_Manager_Log.txt"	
 	
-	set config(ton_color) "lightgreen"
-	set config(toff_color) "lightgray"
-	set config(label_color) "brown"
-	
-	set config(conf_delay) "3"
-	set config(aux_show) "0"
-	set config(aux_color) "orange"
-	set info(time_format) {%d-%b-%Y %H:%M:%S}
-	
+	# The most recent command transmission time.
 	set info(transmit_ms) "0"
-	set config(default_id) "1234"
-	set config(multicast_id) "FFFF"
-	set config(max_tx_sps) "2048"
 	
-	set config(sps) "512"
-	
-	# Programming Panel Parameters
-	set config(prog_id) "FFFF"
-	set config(prog_file) "~/Desktop/Config.txt"
-	set info(nvm_pagelen) "16"
-	set info(prog_seglen) $info(nvm_pagelen)
-	set config(prog_addr) "0x0100"
-	set info(prog_control) "Idle"
-	set info(prog_ew) $info(window).progew
-	set info(prog_text) $info(prog_ew).text
-	
-	# Auxiliary message types.
+	# Auxiliary message types and saved auxiliary message list.
 	set info(at_id) "1"
 	set info(at_ack) "2"
 	set info(at_batt) "3"
@@ -83,11 +66,10 @@ proc Telemetry_Manager_init {} {
 	set info(at_ver) "5"
 	set info(at_runtime_h) "6"
 	set info(at_runtime_l) "7"
-	
-	# Saved auxiliary message list.
 	set info(saved_aux) ""
 
-	# Telemetry Command Operation Codes. We list all defined operation codes.
+	# Telemetry Command Operation Codes. We list all defined operation codes, not
+	# just the ones that are supported by programmable telemetry sensors.
 	set info(op_stop) "0" 
 	set info(op_start) "1" 
 	set info(op_xon) "2"
@@ -109,13 +91,30 @@ proc Telemetry_Manager_init {} {
 	set info(op_reset) "18"
 	set info(op_runtime) "19"
 	
+	# Main window user interface controls.
 	set info(state) "Idle"
 	set info(monitor_ms) "0"
 	set info(button_padx) "0"
-	
 	set info(dev_list) [list]	
 	set config(dev_list_file) [file normalize "~/Desktop/DevList.tcl"]
+	set config(ton_color) "lightgreen"
+	set config(toff_color) "lightgray"
+	set config(label_color) "brown"
+	set config(conf_delay) "3"
+	set config(aux_show) "0"
+	set config(aux_color) "orange"
+	set info(time_format) {%d-%b-%Y %H:%M:%S}
 
+	# Programming panel controls.
+	set config(prog_id) "FFFF"
+	set config(prog_file) "~/Desktop/Config.txt"
+	set info(nvm_pagelen) "16"
+	set info(prog_seglen) $info(nvm_pagelen)
+	set config(prog_addr) "0x0100"
+	set info(prog_control) "Idle"
+	set info(prog_ew) $info(window).progew
+	set info(prog_text) $info(prog_ew).text
+	
 	if {[file exists $info(settings_file_name)]} {
 		uplevel #0 [list source $info(settings_file_name)]
 	} 
@@ -497,9 +496,29 @@ proc Telemetry_Manager_clear {n} {
 	upvar #0 Telemetry_Manager_info info
 
 	LWDAQ_set_bg $info(dev$n\_state) $config(toff_color)
-	set info(dev$n\_hours) "?"	
+	set info(dev$n\_runtime_l) "0"
+	set info(dev$n\_runtime_h) "0"
+	set info(dev$n\_days) "?"	
 	set info(dev$n\_version) "?"	
 
+	return ""
+}
+
+#
+# Telemetry_Manager_runtime takes the low and high bytes of a device's
+# runtime counter and combines them to create a run time value in days
+# for display in the device list.
+#
+proc Telemetry_Manager_runtime {n} {
+	upvar #0 Telemetry_Manager_config config
+	upvar #0 Telemetry_Manager_info info
+
+	set rh [set info(dev$n\_runtime_h)]
+	set rl [set info(dev$n\_runtime_l)]
+	set hr [expr 1.0 * ($rl + ($rh * 0x100)) * $info(runtime_tick_s) \
+		/ $info(s_per_hr) / $info(hr_per_day)]
+	set info(dev$n\_days) [format %.2f $hr]
+	
 	return ""
 }
 
@@ -676,17 +695,6 @@ proc Telemetry_Manager_monitor {} {
 
 			Telemetry_Manager_print "Acknowledge:\
 				id=$device_id type=$type value=$db ts=$ts $now_time"
-		} elseif {$fa == $info(at_batt)} {
-			
-			# For devices in our list, convert the battery measurement into hours
-			# of use. 
-			if {$n != 0} {
-				set info(dev$n\_hours) [expr $db*$db]
-			}
-			
-			# Print battery message.
-			Telemetry_Manager_print "Battery:\
-				id=$device_id value=$db ts=$ts $now_time" 
 		} elseif {$fa == $info(at_id)} {
 			
 			# Print identification message.
@@ -704,9 +712,12 @@ proc Telemetry_Manager_monitor {} {
 				id=$device_id value=$db ts=$ts $now_time"
 		} elseif {$fa == $info(at_runtime_h)} {
 
-			# Set the upper runtime counter byte in our version list.
+			# Set the upper runtime counter byte in our version list and calculate
+			# a new run-time value in days using the low and high bytes of the 
+			# run-time counter. 
 			if {$n != 0} {
 				set info(dev$n\_runtime_h) "$db"
+				Telemetry_Manager_runtime $n
 			}
 			
 			# Print version message.
@@ -718,6 +729,7 @@ proc Telemetry_Manager_monitor {} {
 			# Set the lower runtime counter byte in our version list.
 			if {$n != 0} {
 				set info(dev$n\_runtime_l) "$db"
+				Telemetry_Manager_runtime $n
 			}
 			
 			# Print version message.
@@ -785,7 +797,9 @@ proc Telemetry_Manager_draw_list {} {
 		if {![info exists info(dev$n\_id)]} {
 			set info(dev$n\_id) $config(default_id)
 			set info(dev$n\_version) "?"
-			set info(dev$n\_hours) "?"
+			set info(dev$n\_runtime_l) "0"
+			set info(dev$n\_runtime_h) "0"
+			set info(dev$n\_days) "?"
 		}
 
 		set ff $f.dev$n
@@ -812,7 +826,7 @@ proc Telemetry_Manager_draw_list {} {
 			pack $ff.$b -side left -expand 1
 		}
 
-		foreach {a c} { version 3 hours 5} {
+		foreach {a c} { version 3 days 8} {
 			label $ff.l$a -text "$a\:" -fg $config(label_color)
 			label $ff.$a -textvariable Telemetry_Manager_info(dev$n\_$a) -width $c
 			pack $ff.l$a $ff.$a -side left -expand 1
@@ -887,7 +901,9 @@ proc Telemetry_Manager_remove {n} {
 	set info(dev_list) [lreplace $info(dev_list) $index $index]
 	unset info(dev$n\_id)
 	unset info(dev$n\_version)
-	unset info(dev$n\_hours)
+	unset info(dev$n\_runtime_l) "0"
+	unset info(dev$n\_runtime_h) "0"
+	unset info(dev$n\_days)
 	
 	return ""
 }
@@ -913,8 +929,10 @@ proc Telemetry_Manager_add_device {} {
 	
 	# Configure the new sensor to default values.
 	set info(dev$n\_id) $config(default_id)
+	set info(dev$n\_runtime_l) "0"
+	set info(dev$n\_runtime_h) "0"
+	set info(dev$n\_days) "?"
 	set info(dev$n\_version) "?"
-	set info(dev$n\_hours) "?"
 	
 	# Re-draw the sensor list.
 	Telemetry_Manager_draw_list
@@ -977,7 +995,9 @@ proc Telemetry_Manager_load_list {{fn ""}} {
 		Telemetry_Manager_draw_list
 		foreach n $info(dev_list) {
 			LWDAQ_set_bg $info(dev$n\_state) $config(toff_color)
-			set info(dev$n\_hours) "?"
+			set info(dev$n\_runtime_l) "0"
+			set info(dev$n\_runtime_h) "0"
+			set info(dev$n\_days) "?"
 			set info(dev$n\_version) "?"	
 		}
 	} error_message]} {
@@ -1036,7 +1056,7 @@ proc Telemetry_Manager_refresh_list {{fn ""}} {
 	foreach dev $new_list {
 		set n [lindex $dev 0]
 		Telemetry_Manager_rename_device $n $m
-		set info(dev$m\_hours) "?"
+		set info(dev$m\_days) "?"
 		set info(dev$n\_version) "?"	
 		lappend info(dev_list) $m
 		incr m
@@ -1129,7 +1149,7 @@ proc Telemetry_Manager_programmer_browse {} {
 	upvar #0 Telemetry_Manager_config config
 	upvar #0 Telemetry_Manager_info info
 
-	set fn [LWDAQ_get_file_name]
+	set fn [LWDAQ_get_file_name 0 [file dirname $config(prog_file)]]
 	if {$fn != ""} {set config(prog_file) $fn}
 	return ""
 }
