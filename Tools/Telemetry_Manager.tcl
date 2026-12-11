@@ -106,14 +106,14 @@ proc Telemetry_Manager_init {} {
 	set info(time_format) {%d-%b-%Y %H:%M:%S}
 
 	# Programming panel controls.
-	set config(prog_id) "FFFF"
-	set config(prog_file) "~/Desktop/Config.txt"
+	set config(config_id) "FFFF"
+	set config(config_file) "~/Desktop/Config.txt"
 	set info(nvm_pagelen) "16"
-	set info(prog_seglen) $info(nvm_pagelen)
-	set config(prog_addr) "0x0100"
-	set info(prog_control) "Idle"
-	set info(prog_ew) $info(window).progew
-	set info(prog_text) $info(prog_ew).text
+	set info(config_seglen) $info(nvm_pagelen)
+	set config(config_addr) "0x0100"
+	set info(config_control) "Idle"
+	set info(config_ew) $info(window).progew
+	set info(config_text) $info(config_ew).text
 	
 	if {[file exists $info(settings_file_name)]} {
 		uplevel #0 [list source $info(settings_file_name)]
@@ -356,52 +356,6 @@ proc Telemetry_Manager_zoff {n} {
 	# Combose command with a battery measurement and version number check, 
 	# then begin the start instruction.
 	set commands [list $info(op_zoff)]
-	
-	# Transmit the commands.
-	Telemetry_Manager_transmit [Telemetry_Manager_id $n] $commands
-
-	# Set state variables.
-	set info(state) "Idle"
-	
-	return ""
-}
-
-#
-# Telemetry_Manager_ton activates the telemetry protocol of the selected device.
-#
-proc Telemetry_Manager_ton {n} {
-	upvar #0 Telemetry_Manager_config config
-	upvar #0 Telemetry_Manager_info info
-
-	# Set the tool state variable.
-	if {$info(state) != "Idle"} {return}
-	set info(state) "Ton"
-
-	# Start our command with version request instruction.
-	set commands [list $info(op_ton)]
-		
-	# Transmit the command.
-	Telemetry_Manager_transmit [Telemetry_Manager_id $n] $commands
-
-	# Set state variables.
-	set info(state) "Idle"
-	
-	return ""
-}
-
-#
-# Telemetry_Manager_toff deactivates the telemetry protocol.
-#
-proc Telemetry_Manager_toff {n} {
-	upvar #0 Telemetry_Manager_config config
-	upvar #0 Telemetry_Manager_info info
-
-	# Set the tool state variable.
-	if {$info(state) != "Idle"} {return}
-	set info(state) "Toff"
-
-	# Send a Toff command.
-	set commands [list $info(op_toff)]
 	
 	# Transmit the commands.
 	Telemetry_Manager_transmit [Telemetry_Manager_id $n] $commands
@@ -668,18 +622,6 @@ proc Telemetry_Manager_monitor {} {
 				$info(op_zoff) {
 					set type "zoff"
 				} \
-				$info(op_ton) {
-					set type "ton"
-					if {$n != 0} {
-						LWDAQ_set_bg $info(dev$n\_state) $config(ton_color)
-					}
-				} \
-				$info(op_toff) {
-					set type "toff"
-					if {$n != 0} {
-						LWDAQ_set_bg $info(dev$n\_state) $config(toff_color)
-					}
-				} \
 				$info(op_flash) {
 					set type "flash"
 				} \
@@ -813,13 +755,10 @@ proc Telemetry_Manager_draw_list {} {
 		
 		foreach {a c} {Reset red \
 				Flash orange \
-				Ton green \
-				Toff black \
 				Zon green \
 				Zoff black \
 				Query black \
-				Program black \
-				Prognew blue} {
+				Configurator black} {
 			set b [string tolower $a]
 			button $ff.$b -text $a -padx $padx -fg $c -command \
 				[list LWDAQ_post "Telemetry_Manager_$b $n" front]
@@ -1069,7 +1008,7 @@ proc Telemetry_Manager_refresh_list {{fn ""}} {
 }
 
 #
-# Telemetry_Manager_program opens a new window that allows the user to upload
+# Telemetry_Manager_configurator opens a new window that allows the user to upload
 # bytes to the non-volatile memory of a telemetry device. We pass as an argument
 # the index of a device in our device list. The routine will look up the
 # identifier of this device. If the identifier is 0xFFFF, all devices will be
@@ -1080,19 +1019,19 @@ proc Telemetry_Manager_refresh_list {{fn ""}} {
 # hex values in the 0xFF format. Comments may be added after a value by using
 # a semicolon.
 #
-proc Telemetry_Manager_program {n} {
+proc Telemetry_Manager_configurator {n} {
 	upvar #0 Telemetry_Manager_config config
 	upvar #0 Telemetry_Manager_info info
 	
 	# Set the device id in the programmer panel equal to the identifier of
 	# device "n" in our device list.
-	set config(prog_id) [set info(dev$n\_id)]
+	set config(config_id) [set info(dev$n\_id)]
 	
 	# Open the transmit panel.
 	set w $info(window)\.xmit_panel
 	if {[winfo exists $w]} {
 		raise $w
-		LWDAQ_print $info(prog_text) "Target device set to [set info(dev$n\_id)]."
+		LWDAQ_print $info(config_text) "Target device set to [set info(dev$n\_id)]."
 		return ""
 	}
 	toplevel $w
@@ -1101,16 +1040,16 @@ proc Telemetry_Manager_program {n} {
 	set f [frame $w.controls]
 	pack $f -side top -fill x
 	
-	label $f.state -textvariable Telemetry_Manager_info(prog_control) \
+	label $f.state -textvariable Telemetry_Manager_info(config_control) \
 		-width 12 -fg blue
 	pack $f.state -side left -expand 1
 
 	label $f.idl -text "Device:"
-	entry $f.ide -textvariable Telemetry_Manager_config(prog_id) -width 7
+	entry $f.ide -textvariable Telemetry_Manager_config(config_id) -width 7
 	pack $f.idl $f.ide -side left -expand 1
 
 	label $f.addrl -text "Address:"
-	entry $f.addre -textvariable Telemetry_Manager_config(prog_addr) -width 8
+	entry $f.addre -textvariable Telemetry_Manager_config(config_addr) -width 8
 	pack $f.addrl $f.addre -side left -expand 1
 	
 	button $f.upload -text "Upload" -command \
@@ -1118,7 +1057,7 @@ proc Telemetry_Manager_program {n} {
 	pack $f.upload -side left -expand 1
 
 	button $f.stop -text "Stop" -command {
-		set Telemetry_Manager_info(prog_control) "Stop"
+		set Telemetry_Manager_info(config_control) "Stop"
 	}
 	pack $f.stop -side left -expand 1
 
@@ -1126,63 +1065,47 @@ proc Telemetry_Manager_program {n} {
 	pack $f -side top -fill x
 	
 	label $f.lprogram -text "File:" -fg $config(label_color)
-	entry $f.eprogram -textvariable Telemetry_Manager_config(prog_file) -width 60
+	entry $f.eprogram -textvariable Telemetry_Manager_config(config_file) -width 60
 	pack $f.lprogram $f.eprogram -side left -expand 1
 
 	foreach a {Browse Edit} {
 		set b [string tolower $a]
-		button $f.$b -text $a -command "LWDAQ_post Telemetry_Manager_programmer_$b"
+		button $f.$b -text $a -command "LWDAQ_post Telemetry_Manager_configurator_$b"
 		pack $f.$b -side left -expand 1
 	}
 	
-	set info(prog_text) [LWDAQ_text_widget $w 80 15]
-	LWDAQ_print $info(prog_text) "Target device set to [set info(dev$n\_id)]."
+	set info(config_text) [LWDAQ_text_widget $w 80 15]
+	LWDAQ_print $info(config_text) "Target device set to [set info(dev$n\_id)]."
 
 	return "" 
 }
 
 #
-# Telemetry_Manager_programmer_browse opens a file browser to select the program
+# Telemetry_Manager_configurator_browse opens a file browser to select the program
 # file.
 #
-proc Telemetry_Manager_programmer_browse {} {
+proc Telemetry_Manager_configurator_browse {} {
 	upvar #0 Telemetry_Manager_config config
 	upvar #0 Telemetry_Manager_info info
 
-	set fn [LWDAQ_get_file_name 0 [file dirname $config(prog_file)]]
-	if {$fn != ""} {set config(prog_file) $fn}
+	set fn [LWDAQ_get_file_name 0 [file dirname $config(config_file)]]
+	if {$fn != ""} {set config(config_file) $fn}
 	return ""
 }
 
 #
-# Telemetry_Manager_programmer_edit opens the data file in an editor window.
+# Telemetry_Manager_configurator_edit opens the data file in an editor window.
 #
-proc Telemetry_Manager_programmer_edit {} {
+proc Telemetry_Manager_configurator_edit {} {
 	upvar #0 Telemetry_Manager_config config
 	upvar #0 Telemetry_Manager_info info
 
-	if {[winfo exists $info(prog_ew)]} {
-		raise $info(prog_ew)
+	if {[winfo exists $info(config_ew)]} {
+		raise $info(config_ew)
 	} else {
-		set info(prog_ew) [LWDAQ_edit_script Open $config(prog_file)]
+		set info(config_ew) [LWDAQ_edit_script Open $config(config_file)]
 	}
-	return $info(prog_ew)
-}
-
-#
-# Telemetry_Manager_compile takes the values in the drop-down menus and
-# writes a configuration file to disk.
-#
-proc Telemetry_Manager_compile {} {
-	upvar #0 Telemetry_Manager_config config
-	upvar #0 Telemetry_Manager_info info
-
-	# Set the control to upload.
-	set info(prog_control) "Compile"
-	LWDAQ_update
-	
-	# Restore control variable and return.
-	set info(prog_control) "Idle"
+	return $info(config_ew)
 }
 
 #
@@ -1212,66 +1135,66 @@ proc Telemetry_Manager_upload {{id ""} {addr ""} {data ""}} {
 	upvar #0 Telemetry_Manager_info info
 	
 	# If the control has been set to Stop, then do so.
-	if {$info(prog_control) == "Stop"} {
-		LWDAQ_print $info(prog_text) "Stopped upload."
-		set info(prog_control) "Idle"
+	if {$info(config_control) == "Stop"} {
+		LWDAQ_print $info(config_text) "Stopped upload."
+		set info(config_control) "Idle"
 		return ""
 	}
 	
 	# If no identifier argument has been passed, use the value in the panel.
 	if {$id == ""} {
-		set id $config(prog_id)
+		set id $config(config_id)
 	}
 	
 	# If no address argment has been passed, use the value in the panel.
 	if {$addr == ""} {
-		set addr $config(prog_addr)
+		set addr $config(config_addr)
 	}
 	
 	# If no data argument has been passed, try to read data from the program
 	# file.
 	if {$data == ""} {
-		if {[file exists $config(prog_file)]} {
-			set f [open $config(prog_file)]
+		if {[file exists $config(config_file)]} {
+			set f [open $config(config_file)]
 			set data [read $f]
 			close $f
 			set data [regsub -all {;[^\n]*\n} $data " "]
 			set data [regsub -all {\n} $data " "]
 			set data [string trim $data]
-			LWDAQ_print $info(prog_text) "Read [llength $data] data bytes\
-				from \"[file tail $config(prog_file)]\"."
+			LWDAQ_print $info(config_text) "Read [llength $data] data bytes\
+				from \"[file tail $config(config_file)]\"."
 		} else {
-			LWDAQ_print $info(prog_text) "ERROR: Cannot find\
-				programming data file \"$config(prog_file)\"."
+			LWDAQ_print $info(config_text) "ERROR: Cannot find\
+				programming data file \"$config(config_file)\"."
 			return ""
 		} 
 	}
 	
 	# Check the address and data lengths.
 	if {$addr % $info(nvm_pagelen) != 0} {
-		LWDAQ_print $info(prog_text) "ERROR: Memory address must lie\
+		LWDAQ_print $info(config_text) "ERROR: Memory address must lie\
 			on a sixteen-byte boundary."
 		return ""
 	}
 	if {[llength $data] % $info(nvm_pagelen) != 0} {
-		LWDAQ_print $info(prog_text) "ERROR: Number of data bytes must be\
+		LWDAQ_print $info(config_text) "ERROR: Number of data bytes must be\
 			divisible by sixteen."
 		return ""
 	}
 	if {[llength $data] < $info(nvm_pagelen)} {
-		LWDAQ_print $info(prog_text) "ERROR: Number of data bytes must be\
+		LWDAQ_print $info(config_text) "ERROR: Number of data bytes must be\
 			at least sixteen."
 		return ""
 	}
 	
 	# Set the control to upload.
-	set info(prog_control) "Upload"
+	set info(config_control) "Upload"
 
 	# Extract a segment from the data, or a partial segment if we 
 	# don't have a full segment remaining.
-	if {[llength $data] >= $info(prog_seglen)} {
-		set segment [lrange $data 0 [expr $info(prog_seglen)-1]]
-		set data [lrange $data $info(prog_seglen) end]
+	if {[llength $data] >= $info(config_seglen)} {
+		set segment [lrange $data 0 [expr $info(config_seglen)-1]]
+		set data [lrange $data $info(config_seglen) end]
 	} else {
 		set segment $data
 		set data ""
@@ -1282,7 +1205,7 @@ proc Telemetry_Manager_upload {{id ""} {addr ""} {data ""}} {
 	set addr_l [expr $addr % 256]
 	
 	# Print a notification.
-	LWDAQ_print $info(prog_text) "Uploading [llength $segment] bytes\
+	LWDAQ_print $info(config_text) "Uploading [llength $segment] bytes\
 		to 0x[format %04X $addr] on device 0x$id\..."
 
 	# Compose the upload command and transmit.
@@ -1295,10 +1218,10 @@ proc Telemetry_Manager_upload {{id ""} {addr ""} {data ""}} {
 	
 	# If we have more data to transmit, post another upload to the
 	# event queue.
-	if {[llength $data] >= $info(prog_seglen)} {
+	if {[llength $data] >= $info(config_seglen)} {
 		LWDAQ_post [list Telemetry_Manager_upload $id $addr $data]
 	} else {
-		set info(prog_control) "Idle"
+		set info(config_control) "Idle"
 	}
 	
 	# We are done.
@@ -1358,13 +1281,6 @@ proc Telemetry_Manager_open {} {
 	foreach a {Identify} {
 		set b [string tolower $a]
 		button $f.$b -text $a -command "LWDAQ_post Telemetry_Manager_$b"
-		pack $f.$b -side left -expand 1
-	}
-	
-	foreach {a c} {Ton green Toff black} {
-		set b [string tolower $a]
-		button $f.$b -text "$a\_All" -fg $c -command \
-			[list LWDAQ_post "Telemetry_Manager_all $b"]
 		pack $f.$b -side left -expand 1
 	}
 	
