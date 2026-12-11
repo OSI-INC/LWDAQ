@@ -28,7 +28,7 @@ proc Assembler_init {} {
 	upvar #0 Assembler_config config
 	global LWDAQ_Info LWDAQ_Driver
 	
-	LWDAQ_tool_init "Assembler" "4.3"
+	LWDAQ_tool_init "Assembler" "4.4"
 	if {[winfo exists $info(window)]} {
 		raise $info(window)
 		return ""
@@ -104,10 +104,10 @@ proc Assembler_load {} {
 
 	LWDAQ_print $info(text) "\nLoading instructions\
 		from built-in database..." $info(t_color)
-	LWDAQ_update
 	
 	set data [string trim [LWDAQ_tool_data $info(name)]]
 	foreach cpu $info(supported_cpus) {
+		LWDAQ_support
 		set pattern "BEGIN_$cpu\(\.\*\?\)END_$cpu"
 		if {![regexp -indices $pattern $data match instructions]} {
 			LWDAQ_print $info(text) "ERROR: Cannot find instructions for $cpu\."
@@ -127,11 +127,9 @@ proc Assembler_load {} {
 		}
 		LWDAQ_print $info(text) "Loaded [llength [set info($cpu\_instructions)]]\
 			opcodes with syntax for $cpu processor."
-		LWDAQ_update
 	}
 	
 	LWDAQ_print $info(text) "Done. \([clock format [clock seconds]]\)" $info(t_color)
-	LWDAQ_update
 }
 
 proc Assembler_pick {a} {
@@ -301,6 +299,7 @@ proc Assembler_assemble {{asm  ""}} {
 	set symbols [list]
 	set line_index 0
 	foreach line $asm {
+		LWDAQ_support
 		incr line_index
 		set match 0
 		set opcode ""
@@ -601,6 +600,7 @@ proc Assembler_assemble {{asm  ""}} {
 		base address $config(base_addr):" $info(t_color)
 	set new_assembled ""
 	foreach m $assembled {
+		LWDAQ_support
 		set new_m ""
 		foreach element $m {
 			if {[regexp -nocase {^[0-9A-F]+$} $element]} {
@@ -640,6 +640,7 @@ proc Assembler_assemble {{asm  ""}} {
 	set new_assembled ""
 	set counter 0
 	foreach m $assembled {
+		LWDAQ_support
 		set new_m ""
 		foreach element $m {
 			if {[regexp -nocase {^[0-9A-F]+$} $element]} {
@@ -683,6 +684,7 @@ proc Assembler_assemble {{asm  ""}} {
 	}
 	set index 0
 	foreach instruction $assembled {
+		LWDAQ_support
 		if {$config(cpu) == "OSR8"} {
 			foreach value $instruction {
 				if {[expr 0x$value] > 255} {

@@ -26,7 +26,7 @@ proc Telemetry_Manager_init {} {
 	upvar #0 Telemetry_Manager_config config
 	global LWDAQ_Info LWDAQ_Driver
 	
-	LWDAQ_tool_init "Telemetry_Manager" "1.8"
+	LWDAQ_tool_init "Telemetry_Manager" "1.9"
 	if {[winfo exists $info(window)]} {return ""}
 	
 	set config(ip_addr) "10.0.0.37"
@@ -65,10 +65,11 @@ proc Telemetry_Manager_init {} {
 	
 	set config(sps) "512"
 	
-	# Transmit Panel Parameters
+	# Programming Panel Parameters
 	set config(prog_id) "FFFF"
 	set config(prog_file) "~/Desktop/Config.txt"
-	set config(prog_seglen) "32"
+	set info(nvm_pagelen) "16"
+	set info(prog_seglen) $info(nvm_pagelen)
 	set config(prog_addr) "0x0100"
 	set info(prog_control) "Idle"
 	set info(prog_ew) $info(window).progew
@@ -80,7 +81,8 @@ proc Telemetry_Manager_init {} {
 	set info(at_batt) "3"
 	set info(at_conf) "4"
 	set info(at_ver) "5"
-	set info(at_runtime) "6"
+	set info(at_runtime_h) "6"
+	set info(at_runtime_l) "7"
 	
 	# Saved auxiliary message list.
 	set info(saved_aux) ""
@@ -105,6 +107,7 @@ proc Telemetry_Manager_init {} {
 	set info(op_nvmwr) "16"
 	set info(op_flash) "17"
 	set info(op_reset) "18"
+	set info(op_runtime) "19"
 	
 	set info(state) "Idle"
 	set info(monitor_ms) "0"
@@ -443,7 +446,7 @@ proc Telemetry_Manager_identify {} {
 }
 
 #
-# Telemetry_Manager_query transmits version number and battery use requests
+# Telemetry_Manager_query transmits version number and run-time counter requests
 # to the target device.
 #
 proc Telemetry_Manager_query {n} {
@@ -455,7 +458,7 @@ proc Telemetry_Manager_query {n} {
 	set info(state) "Query"
 
 	# Measure battery voltage, check version, and stop stimulus.
-	set commands [list $info(op_ver) $info(op_batt)]
+	set commands [list $info(op_ver) $info(op_runtime)]
 	
 	# Transmit the commands.
 	Telemetry_Manager_transmit [Telemetry_Manager_id $n] $commands
@@ -699,15 +702,26 @@ proc Telemetry_Manager_monitor {} {
 			# Print version message.
 			Telemetry_Manager_print "Version:\
 				id=$device_id value=$db ts=$ts $now_time"
-		} elseif {$fa == $info(at_runtime)} {
+		} elseif {$fa == $info(at_runtime_h)} {
 
-			# Set version number of a device in our list.
+			# Set the upper runtime counter byte in our version list.
 			if {$n != 0} {
-				set info(dev$n\_hours) "$db"
+				set info(dev$n\_runtime_h) "$db"
 			}
 			
 			# Print version message.
-			Telemetry_Manager_print "Runtime:\
+			Telemetry_Manager_print "Runtime_H:\
+				id=$device_id value=$db ts=$ts $now_time"
+
+		} elseif {$fa == $info(at_runtime_l)} {
+
+			# Set the lower runtime counter byte in our version list.
+			if {$n != 0} {
+				set info(dev$n\_runtime_l) "$db"
+			}
+			
+			# Print version message.
+			Telemetry_Manager_print "Runtime_L:\
 				id=$device_id value=$db ts=$ts $now_time"
 
 		} else {
@@ -1079,14 +1093,6 @@ proc Telemetry_Manager_program {n} {
 	entry $f.addre -textvariable Telemetry_Manager_config(prog_addr) -width 8
 	pack $f.addrl $f.addre -side left -expand 1
 	
-	label $f.seglenl -text "Segment:"
-	entry $f.seglene -textvariable Telemetry_Manager_config(prog_seglen) -width 4
-	pack $f.seglenl $f.seglene -side left -expand 1
-
-	button $f.compile -text "Compile" -command \
-		"LWDAQ_post Telemetry_Manager_compile"
-	pack $f.compile -side left -expand 1
-
 	button $f.upload -text "Upload" -command \
 		"LWDAQ_post Telemetry_Manager_upload"
 	pack $f.upload -side left -expand 1
@@ -1222,17 +1228,17 @@ proc Telemetry_Manager_upload {{id ""} {addr ""} {data ""}} {
 	}
 	
 	# Check the address and data lengths.
-	if {$addr % 16 != 0} {
+	if {$addr % $info(nvm_pagelen) != 0} {
 		LWDAQ_print $info(prog_text) "ERROR: Memory address must lie\
 			on a sixteen-byte boundary."
 		return ""
 	}
-	if {[llength $data] % 16 != 0} {
+	if {[llength $data] % $info(nvm_pagelen) != 0} {
 		LWDAQ_print $info(prog_text) "ERROR: Number of data bytes must be\
 			divisible by sixteen."
 		return ""
 	}
-	if {[llength $data] < 16} {
+	if {[llength $data] < $info(nvm_pagelen)} {
 		LWDAQ_print $info(prog_text) "ERROR: Number of data bytes must be\
 			at least sixteen."
 		return ""
@@ -1243,9 +1249,9 @@ proc Telemetry_Manager_upload {{id ""} {addr ""} {data ""}} {
 
 	# Extract a segment from the data, or a partial segment if we 
 	# don't have a full segment remaining.
-	if {[llength $data] >= $config(prog_seglen)} {
-		set segment [lrange $data 0 [expr $config(prog_seglen)-1]]
-		set data [lrange $data $config(prog_seglen) end]
+	if {[llength $data] >= $info(prog_seglen)} {
+		set segment [lrange $data 0 [expr $info(prog_seglen)-1]]
+		set data [lrange $data $info(prog_seglen) end]
 	} else {
 		set segment $data
 		set data ""
@@ -1269,7 +1275,7 @@ proc Telemetry_Manager_upload {{id ""} {addr ""} {data ""}} {
 	
 	# If we have more data to transmit, post another upload to the
 	# event queue.
-	if {[llength $data] >= 16} {
+	if {[llength $data] >= $info(prog_seglen)} {
 		LWDAQ_post [list Telemetry_Manager_upload $id $addr $data]
 	} else {
 		set info(prog_control) "Idle"
