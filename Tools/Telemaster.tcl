@@ -1,8 +1,8 @@
-# Telemetry Manager, A LWDAQ Tool
+# Telemaster, A LWDAQ Tool
 #
 # Copyright (C) 2026 Kevan Hashemi, Open Source Instruments
 #
-# The Telemetry Manager controls and configures telemetry sensors equipped with
+# The Telemaster controls and configures telemetry sensors equipped with
 # crystal radio receivers, such as the A3054 Intraperitoneal Transmitter (IPT).
 #
 # This program is free software: you can redistribute it and/or modify it under
@@ -19,14 +19,14 @@
 # this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #
-# Telemetry_Manager_init initializes the Telemetry_Manager Tool.
+# Telemaster_init initializes the Telemaster Tool.
 #
-proc Telemetry_Manager_init {} {
-	upvar #0 Telemetry_Manager_info info
-	upvar #0 Telemetry_Manager_config config
+proc Telemaster_init {} {
+	upvar #0 Telemaster_info info
+	upvar #0 Telemaster_config config
 	global LWDAQ_Info LWDAQ_Driver
 	
-	LWDAQ_tool_init "Telemetry_Manager" "1.10"
+	LWDAQ_tool_init "Telemaster" "1.10"
 	if {[winfo exists $info(window)]} {return ""}
 	
 	# Communication parameters.
@@ -53,7 +53,7 @@ proc Telemetry_Manager_init {} {
 	set config(tm_element) "2"
 	set config(checksum_preload) "1111111111111111"
 	set config(log_enable) "0"
-	set config(log_file) "~/Desktop/Telemetry_Manager_Log.txt"	
+	set config(log_file) "~/Desktop/Telemaster_Log.txt"	
 	
 	# The most recent command transmission time.
 	set info(transmit_ms) "0"
@@ -123,14 +123,14 @@ proc Telemetry_Manager_init {} {
 }
 
 #
-# Telemetry_Manager_print writes a line to the text window. In addition, if the
+# Telemaster_print writes a line to the text window. In addition, if the
 # log_enable is set, the routine writes all messages to a log file. The routine
 # does not keep an infinite number of lines but instead limits the number of
 # lines in the text window to the global num_lines_keep value.
 #
-proc Telemetry_Manager_print {line {color black}} {
-	upvar #0 Telemetry_Manager_config config
-	upvar #0 Telemetry_Manager_info info
+proc Telemaster_print {line {color black}} {
+	upvar #0 Telemaster_config config
+	upvar #0 Telemaster_info info
 	global LWDAQ_Info
 
 	LWDAQ_print $info(text) $line $color
@@ -148,7 +148,7 @@ proc Telemetry_Manager_print {line {color black}} {
 }
 
 #
-# Telemetry_Manager_transmit takes a device identifier and a list of command
+# Telemaster_transmit takes a device identifier and a list of command
 # bytes and transmits them through a Command Transmitter such as the A3029A. The
 # device identifier must be a four-digit hex value. The bytes must be decimal
 # values 0..255. The routine appends a sixteen-bit checksum. The checksum is the
@@ -160,9 +160,9 @@ proc Telemetry_Manager_print {line {color black}} {
 # identifier and checksum are given as four-digit hex strings. The other bytes
 # are decimal numbers 0..255.
 #
-proc Telemetry_Manager_transmit {id commands} {
-	upvar #0 Telemetry_Manager_config config
-	upvar #0 Telemetry_Manager_info info
+proc Telemaster_transmit {id commands} {
+	upvar #0 Telemaster_config config
+	upvar #0 Telemaster_info info
 	global LWDAQ_Driver
 	
 	# Take the four-digit hex code for an identifier, or a wild card character,
@@ -173,7 +173,7 @@ proc Telemetry_Manager_transmit {id commands} {
 	if {[regexp {([0-9A-Fa-f]{2})([0-9A-Fa-f]{2})} $id match b1 b2]} {
 		set commands "[expr 0x$b1] [expr 0x$b2] $commands"
 	} else {
-		Telemetry_Manager_print "ERROR: Bad device identifier \"$id\", using 0x000."
+		Telemaster_print "ERROR: Bad device identifier \"$id\", using 0x000."
 		set id "0000"
 		set commands "0 0 $commands"
 	}
@@ -199,7 +199,7 @@ proc Telemetry_Manager_transmit {id commands} {
 
 	# Print the commands to the text window before appending checksum, and show
 	# checksum in hex.
-	Telemetry_Manager_print "Transmit: 0x[format %4s $id] $commands\
+	Telemaster_print "Transmit: 0x[format %4s $id] $commands\
 		0x[format %04X [expr $d22*255+$d21]]" green
 
 	# Append checksum as two bytes.	
@@ -232,58 +232,57 @@ proc Telemetry_Manager_transmit {id commands} {
 		LWDAQ_wait_for_driver $sock
 		LWDAQ_socket_close $sock
 	} error_result]} {
-		Telemetry_Manager_print "ERROR: Transmit failed, [string tolower $error_result]"
+		Telemaster_print "ERROR: Transmit failed, [string tolower $error_result]"
 		if {[info exists sock]} {LWDAQ_socket_close $sock}
 		return ""
 	}
 	
 	# If we get here, we have no reason to believe the transmission failed,
 	# although we could have instructed an empty driver socket or the
-	# Telemetry_Manager could have failed to receive the command.
+	# Telemaster could have failed to receive the command.
 	set info(transmit_ms) [clock milliseconds]
 	return ""
 }
 
 #
-# Telemetry_Manager_id takes either a device list index or a four-digit
+# Telemaster_id takes either a device list index or a four-digit
 # hexadecimal value and returns a four-digit hexadecimal value. If first looks
 # to see if the value it is passed is an element in the device list. If so, it
 # returns the identifier of this device. If not, it checks to see if the value
 # is a four-digit hex string, and if so returns the value. Otherwise, it returns
-# the default identifier and prints a warning to the Telemetry_Manager window.
+# the default identifier and prints a warning to the Telemaster window.
 #
-proc Telemetry_Manager_id {n} {
-	upvar #0 Telemetry_Manager_config config
-	upvar #0 Telemetry_Manager_info info
+proc Telemaster_id {n} {
+	upvar #0 Telemaster_config config
+	upvar #0 Telemaster_info info
 
 	if {[lsearch $info(dev_list) $n] >= 0} {
 		return $info(dev$n\_id)
 	} elseif {[regexp {[0-9A-Fa-f]{4}} $n]} {
 		return $n
 	} else {
-		Telemetry_Manager_print "WARNING: Invalid device identifier \"$n\",\
+		Telemaster_print "WARNING: Invalid device identifier \"$n\",\
 			using $config(default_id) instead."
 		return "$config(default_id)"
 	}
 }
 
 #
-# Telemetry_Manager_reset transmits a reset command to the target device.
+# Telemaster_reset transmits a reset command to the target device.
 #
-proc Telemetry_Manager_reset {n} {
-	upvar #0 Telemetry_Manager_config config
-	upvar #0 Telemetry_Manager_info info
+proc Telemaster_reset {n} {
+	upvar #0 Telemaster_config config
+	upvar #0 Telemaster_info info
 
 	# Set the tool state variable.
 	if {$info(state) != "Idle"} {return}
 	set info(state) "Reset"
 
-	# Combose command with a battery measurement and version number check, 
-	# then begin the start instruction.
+	# Compose command with a reset command.
 	set commands [list $info(op_reset)]
 	
 	# Transmit the commands.
-	Telemetry_Manager_transmit [Telemetry_Manager_id $n] $commands
+	Telemaster_transmit [Telemaster_id $n] $commands
 
 	# Set state variables.
 	set info(state) "Idle"
@@ -292,23 +291,22 @@ proc Telemetry_Manager_reset {n} {
 }
 
 #
-# Telemetry_Manager_flash transmits a command to flash the target's indicator
+# Telemaster_flash transmits a command to flash the target's indicator
 # lamp.
 #
-proc Telemetry_Manager_flash {n} {
-	upvar #0 Telemetry_Manager_config config
-	upvar #0 Telemetry_Manager_info info
+proc Telemaster_flash {n} {
+	upvar #0 Telemaster_config config
+	upvar #0 Telemaster_info info
 
 	# Set the tool state variable.
 	if {$info(state) != "Idle"} {return}
 	set info(state) "Flash"
 
-	# Combose command with a battery measurement and version number check, 
-	# then begin the start instruction.
+	# Compose command with flash instruction.
 	set commands [list $info(op_flash)]
 	
 	# Transmit the commands.
-	Telemetry_Manager_transmit [Telemetry_Manager_id $n] $commands
+	Telemaster_transmit [Telemaster_id $n] $commands
 
 	# Set state variables.
 	set info(state) "Idle"
@@ -317,23 +315,22 @@ proc Telemetry_Manager_flash {n} {
 }
 
 #
-# Telemetry_Manager_zon transmits a command to close the sensor's impedance
+# Telemaster_zon transmits a command to close the sensor's impedance
 # measurement switch.
 #
-proc Telemetry_Manager_zon {n} {
-	upvar #0 Telemetry_Manager_config config
-	upvar #0 Telemetry_Manager_info info
+proc Telemaster_zon {n} {
+	upvar #0 Telemaster_config config
+	upvar #0 Telemaster_info info
 
 	# Set the tool state variable.
 	if {$info(state) != "Idle"} {return}
 	set info(state) "Zon"
 
-	# Combose command with a battery measurement and version number check, 
-	# then begin the start instruction.
+	# Compose command with a Zon instruction.
 	set commands [list $info(op_zon)]
 	
 	# Transmit the commands.
-	Telemetry_Manager_transmit [Telemetry_Manager_id $n] $commands
+	Telemaster_transmit [Telemaster_id $n] $commands
 
 	# Set state variables.
 	set info(state) "Idle"
@@ -342,23 +339,22 @@ proc Telemetry_Manager_zon {n} {
 }
 
 #
-# Telemetry_Manager_zoff transmits a command to open the sensor's impedance
+# Telemaster_zoff transmits a command to open the sensor's impedance
 # measurement switch.
 #
-proc Telemetry_Manager_zoff {n} {
-	upvar #0 Telemetry_Manager_config config
-	upvar #0 Telemetry_Manager_info info
+proc Telemaster_zoff {n} {
+	upvar #0 Telemaster_config config
+	upvar #0 Telemaster_info info
 
 	# Set the tool state variable.
 	if {$info(state) != "Idle"} {return}
 	set info(state) "Zoff"
 
-	# Combose command with a battery measurement and version number check, 
-	# then begin the start instruction.
+	# Compose command with Zoff instruction.
 	set commands [list $info(op_zoff)]
 	
 	# Transmit the commands.
-	Telemetry_Manager_transmit [Telemetry_Manager_id $n] $commands
+	Telemaster_transmit [Telemaster_id $n] $commands
 
 	# Set state variables.
 	set info(state) "Idle"
@@ -367,13 +363,13 @@ proc Telemetry_Manager_zoff {n} {
 }
 
 #
-# Telemetry_Manager_identify requests a identifying messages from all devices. It uses
+# Telemaster_identify requests a identifying messages from all devices. It uses
 # the data acquisition configuration of the first device in our list, but
 # applies the multicast identifier to reach all devices.
 #
-proc Telemetry_Manager_identify {} {
-	upvar #0 Telemetry_Manager_config config
-	upvar #0 Telemetry_Manager_info info
+proc Telemaster_identify {} {
+	upvar #0 Telemaster_config config
+	upvar #0 Telemaster_info info
 
 	# We will use the first device's data acquisition configuration
 	# as a starting point.
@@ -387,10 +383,10 @@ proc Telemetry_Manager_identify {} {
 	set commands [list $info(op_id)]
 	
 	# Report to user.
-	Telemetry_Manager_print "Sending identification command."
+	Telemaster_print "Sending identification command."
 
 	# Transmit commands to multicast address.
-	Telemetry_Manager_transmit $config(multicast_id) $commands
+	Telemaster_transmit $config(multicast_id) $commands
 	
 	# Set state variable.
 	set info(state) "Idle"
@@ -399,22 +395,22 @@ proc Telemetry_Manager_identify {} {
 }
 
 #
-# Telemetry_Manager_query transmits version number and run-time counter requests
+# Telemaster_query transmits version number and run-time counter requests
 # to the target device.
 #
-proc Telemetry_Manager_query {n} {
-	upvar #0 Telemetry_Manager_config config
-	upvar #0 Telemetry_Manager_info info
+proc Telemaster_query {n} {
+	upvar #0 Telemaster_config config
+	upvar #0 Telemaster_info info
 
 	# Set the tool state variable.
 	if {$info(state) != "Idle"} {return}
 	set info(state) "Query"
 
-	# Measure battery voltage, check version, and stop stimulus.
+	# Request version and run-time counter.
 	set commands [list $info(op_ver) $info(op_runtime)]
 	
 	# Transmit the commands.
-	Telemetry_Manager_transmit [Telemetry_Manager_id $n] $commands
+	Telemaster_transmit [Telemaster_id $n] $commands
 	
 	# Set state variables.
 	set info(state) "Idle"
@@ -423,18 +419,18 @@ proc Telemetry_Manager_query {n} {
 }
 
 #
-# Telemetry_Manager_all takes a parameter "action" that it uses to define a
-# procedure it will call on every Telemetry_Manager in the current list,
+# Telemaster_all takes a parameter "action" that it uses to define a
+# procedure it will call on every Telemaster in the current list,
 # provided that its ID is not "*". We introduce a delay after each action to
-# give Telemetry_Managers a chance to get ready for the next command.
+# give Telemasters a chance to get ready for the next command.
 # 
-proc Telemetry_Manager_all {action} {
-	upvar #0 Telemetry_Manager_config config
-	upvar #0 Telemetry_Manager_info info
+proc Telemaster_all {action} {
+	upvar #0 Telemaster_config config
+	upvar #0 Telemaster_info info
 
 	foreach n $info(dev_list) {
 		if {$info(dev$n\_id) != "*"} {
-			LWDAQ_post [list Telemetry_Manager_$action $n]
+			LWDAQ_post [list Telemaster_$action $n]
 		}
 	}
 
@@ -442,12 +438,12 @@ proc Telemetry_Manager_all {action} {
 }
 
 #
-# Telemetry_Manager_clear clears the status and battery use values of an
-# Telemetry_Managers in the list.
+# Telemaster_clear clears the version and run-time counter values in the
+# Telemasters in the list.
 #
-proc Telemetry_Manager_clear {n} {
-	upvar #0 Telemetry_Manager_config config
-	upvar #0 Telemetry_Manager_info info
+proc Telemaster_clear {n} {
+	upvar #0 Telemaster_config config
+	upvar #0 Telemaster_info info
 
 	LWDAQ_set_bg $info(dev$n\_state) $config(toff_color)
 	set info(dev$n\_runtime_l) "0"
@@ -459,13 +455,13 @@ proc Telemetry_Manager_clear {n} {
 }
 
 #
-# Telemetry_Manager_runtime takes the low and high bytes of a device's
+# Telemaster_runtime takes the low and high bytes of a device's
 # runtime counter and combines them to create a run time value in days
 # for display in the device list.
 #
-proc Telemetry_Manager_runtime {n} {
-	upvar #0 Telemetry_Manager_config config
-	upvar #0 Telemetry_Manager_info info
+proc Telemaster_runtime {n} {
+	upvar #0 Telemaster_config config
+	upvar #0 Telemaster_info info
 
 	set rh [set info(dev$n\_runtime_h)]
 	set rl [set info(dev$n\_runtime_l)]
@@ -494,7 +490,7 @@ proc Telemetry_Manager_runtime {n} {
 # contains the upper byte of the two-byte identifier. The pair of messages
 # therefore provides both the information and the identifier, as well as making
 # it unlikely that we will receive auxiliary information from random
-# interference messages. The Telemetry Manager is not the only tool that
+# interference messages. The Telemaster is not the only tool that
 # examines auxiliary messages. The Stimulator Tool also examines them. All tools
 # that use the list save the auxiliary list and acts upon only new lists. Both
 # tools first look for a Neuroplayer list of auxiliary messages. If they find
@@ -505,13 +501,13 @@ proc Telemetry_Manager_runtime {n} {
 # interval, and so generate a new or empty list. The system of ignoring
 # non-confirmed messages in the list works fine except when the first member of
 # the pair is separated from its confirmation by an interval boundary. Right now
-# the Telemetry Manager Tool operates only with a graphical user interface, so
+# the Telemaster Tool operates only with a graphical user interface, so
 # we use the existence of its window to determine if the monitor should shut
 # down.
 #
-proc Telemetry_Manager_monitor {} {
-	upvar #0 Telemetry_Manager_config config
-	upvar #0 Telemetry_Manager_info info
+proc Telemaster_monitor {} {
+	upvar #0 Telemaster_config config
+	upvar #0 Telemaster_info info
 	upvar #0 LWDAQ_info_Receiver rconfig
 	upvar #0 LWDAQ_info_Receiver rinfo
 	upvar #0 Neuroplayer_info ninfo
@@ -524,7 +520,7 @@ proc Telemetry_Manager_monitor {} {
 	} 
 	
 	# Set the analysis enable flag in the Receiver Instrument. This flag will 
-	# remain set if we close the Telemetry Manager.
+	# remain set if we close the Telemaster.
 	set rconfig(analysis_enable) "1"
 
 	# Look for auxiliary message lists. If we find one, copy it and set the time
@@ -542,7 +538,7 @@ proc Telemetry_Manager_monitor {} {
 	# If the auxiliary message list is the same as the previous list, we
 	# are done. Otherwise we set the previous list to the new list.
 	if {[string match $info(saved_aux) $aux_messages]} {
-		LWDAQ_post Telemetry_Manager_monitor
+		LWDAQ_post Telemaster_monitor
 		return ""
 	} else {
 		set info(saved_aux) $aux_messages
@@ -550,12 +546,12 @@ proc Telemetry_Manager_monitor {} {
 	
 	# If we have no auxiliary messages, we are done.
 	if {[llength $aux_messages] == 0} { 
-		LWDAQ_post Telemetry_Manager_monitor
+		LWDAQ_post Telemaster_monitor
 		return ""
 	}
 	
 	# Compose a list of active device numbers with their sixteen-bit identifiers,
-	# as listed in our Telemetry Manager window.
+	# as listed in our Telemaster window.
 	set id_list ""
 	foreach n $info(dev_list) {lappend id_list "$n $info(dev$n\_id)"}
 	
@@ -575,7 +571,7 @@ proc Telemetry_Manager_monitor {} {
 		# counts 32.768 kHz clock ticks.
 		scan $am %d%d%d%d id fa db ts
 		if {$config(aux_show)} {
-			Telemetry_Manager_print "Auxiliary Message:\
+			Telemaster_print "Auxiliary Message:\
 				id=$id fa=$fa db=$db ts=$ts" $config(aux_color)
 		}
 		
@@ -635,12 +631,12 @@ proc Telemetry_Manager_monitor {} {
 					set type "unknown"
 				}
 
-			Telemetry_Manager_print "Acknowledge:\
+			Telemaster_print "Acknowledge:\
 				id=$device_id type=$type value=$db ts=$ts $now_time"
 		} elseif {$fa == $info(at_id)} {
 			
 			# Print identification message.
-			Telemetry_Manager_print "Identification:\
+			Telemaster_print "Identification:\
 				id=$device_id value=$db ts=$ts $now_time" green
 		} elseif {$fa == $info(at_ver)} {
 
@@ -650,7 +646,7 @@ proc Telemetry_Manager_monitor {} {
 			}
 			
 			# Print version message.
-			Telemetry_Manager_print "Version:\
+			Telemaster_print "Version:\
 				id=$device_id value=$db ts=$ts $now_time"
 		} elseif {$fa == $info(at_runtime_h)} {
 
@@ -659,11 +655,11 @@ proc Telemetry_Manager_monitor {} {
 			# run-time counter. 
 			if {$n != 0} {
 				set info(dev$n\_runtime_h) "$db"
-				Telemetry_Manager_runtime $n
+				Telemaster_runtime $n
 			}
 			
 			# Print version message.
-			Telemetry_Manager_print "Runtime_H:\
+			Telemaster_print "Runtime_H:\
 				id=$device_id value=$db ts=$ts $now_time"
 
 		} elseif {$fa == $info(at_runtime_l)} {
@@ -671,17 +667,17 @@ proc Telemetry_Manager_monitor {} {
 			# Set the lower runtime counter byte in our version list.
 			if {$n != 0} {
 				set info(dev$n\_runtime_l) "$db"
-				Telemetry_Manager_runtime $n
+				Telemaster_runtime $n
 			}
 			
 			# Print version message.
-			Telemetry_Manager_print "Runtime_L:\
+			Telemaster_print "Runtime_L:\
 				id=$device_id value=$db ts=$ts $now_time"
 
 		} else {
 			
 			# Report unknown auxiliary message.
-			Telemetry_Manager_print "Unknown:\
+			Telemaster_print "Unknown:\
 				id=$device_id value=$db ts=$ts $now_time"
 		}
 		
@@ -696,17 +692,17 @@ proc Telemetry_Manager_monitor {} {
 	}
 	
 	# We post the monitor to the event queue and report success.
-	LWDAQ_post Telemetry_Manager_monitor
+	LWDAQ_post Telemaster_monitor
 	return ""
 }
 
 #
-# Telemetry_Manager_undraw_list removes the Telemetry_Manager list from the
-# Telemetry_Manager window.
+# Telemaster_undraw_list removes the Telemaster list from the
+# Telemaster window.
 #
-proc Telemetry_Manager_undraw_list {} {
-	upvar #0 Telemetry_Manager_config config
-	upvar #0 Telemetry_Manager_info info
+proc Telemaster_undraw_list {} {
+	upvar #0 Telemaster_config config
+	upvar #0 Telemaster_info info
 
 	foreach n $info(dev_list) {
 		set ff $info(window).dev_list.dev$n
@@ -717,12 +713,12 @@ proc Telemetry_Manager_undraw_list {} {
 }
 
 #
-# Telemetry_Manager_draw_list draws the current list of Telemetry_Managers in
-# the Telemetry_Manager window.
+# Telemaster_draw_list draws the current list of Telemasters in
+# the Telemaster window.
 #
-proc Telemetry_Manager_draw_list {} {
-	upvar #0 Telemetry_Manager_config config
-	upvar #0 Telemetry_Manager_info info
+proc Telemaster_draw_list {} {
+	upvar #0 Telemaster_config config
+	upvar #0 Telemaster_info info
 
 	set f $info(window).dev_list
 	if {![winfo exists $f]} {
@@ -734,7 +730,7 @@ proc Telemetry_Manager_draw_list {} {
 	
 	foreach n $info(dev_list) {
 	
-		# If this Telemetry_Manager's state variable does not exist, then create
+		# If this Telemaster's state variable does not exist, then create
 		# it now, as well as other system parameters.
 		if {![info exists info(dev$n\_id)]} {
 			set info(dev$n\_id) $config(default_id)
@@ -748,7 +744,7 @@ proc Telemetry_Manager_draw_list {} {
 		frame $ff -relief sunken -bd 2
 		pack $ff -side top -fill x
 		
-		entry $ff.id -textvariable Telemetry_Manager_info(dev$n\_id) -width 5
+		entry $ff.id -textvariable Telemaster_info(dev$n\_id) -width 5
 		pack $ff.id -side left -expand 1
 		set info(dev$n\_state) $ff.id
 		LWDAQ_set_bg $info(dev$n\_state) $config(toff_color)
@@ -761,18 +757,18 @@ proc Telemetry_Manager_draw_list {} {
 				Configurator black} {
 			set b [string tolower $a]
 			button $ff.$b -text $a -padx $padx -fg $c -command \
-				[list LWDAQ_post "Telemetry_Manager_$b $n" front]
+				[list LWDAQ_post "Telemaster_$b $n" front]
 			pack $ff.$b -side left -expand 1
 		}
 
 		foreach {a c} { version 3 days 8} {
 			label $ff.l$a -text "$a\:" -fg $config(label_color)
-			label $ff.$a -textvariable Telemetry_Manager_info(dev$n\_$a) -width $c
+			label $ff.$a -textvariable Telemaster_info(dev$n\_$a) -width $c
 			pack $ff.l$a $ff.$a -side left -expand 1
 		}
 
 		button $ff.delete -text "X" -padx $padx -command \
-			[list LWDAQ_post "Telemetry_Manager_ask_remove $n" front]
+			[list LWDAQ_post "Telemaster_ask_remove $n" front]
 		pack $ff.delete -side left -expand 1
 	}
 	
@@ -780,19 +776,19 @@ proc Telemetry_Manager_draw_list {} {
 }
 
 #
-# Telemetry_Manager_ask_remove ask if the user is certain they want to remove an 
-# Telemetry_Manager from the list.
+# Telemaster_ask_remove ask if the user is certain they want to remove an 
+# Telemaster from the list.
 #
-proc Telemetry_Manager_ask_remove {n} {
-	upvar #0 Telemetry_Manager_config config
-	upvar #0 Telemetry_Manager_info info
+proc Telemaster_ask_remove {n} {
+	upvar #0 Telemaster_config config
+	upvar #0 Telemaster_info info
 
-	# Find the Telemetry_Manager in our list.
+	# Find the Telemaster in our list.
 	set index [lsearch $info(dev_list) $n]
 	
-	# Exit if the Telemetry_Manager does not exist.
+	# Exit if the Telemaster does not exist.
 	if {$index < 0} {
-		Telemetry_Manager_print "ERROR: No Telemetry_Manager with list index $n\."
+		Telemaster_print "ERROR: No Telemaster with list index $n\."
 		return ""
 	}
 	
@@ -806,7 +802,7 @@ proc Telemetry_Manager_ask_remove {n} {
 	label $w.q -text "Remove $info(dev$n\_id), Index $n?" \
 		-padx 10 -pady 5 -fg purple
 	button $w.yes -text "Yes" -padx 10 -pady 5 -command \
-		[list LWDAQ_post "Telemetry_Manager_remove $n" front]
+		[list LWDAQ_post "Telemaster_remove $n" front]
 	button $w.no -text "No" -padx 10 -pady 5 -command \
 		[list LWDAQ_post "destroy $w" front]
 	pack $w.q $w.yes $w.no -side left -expand 1
@@ -815,22 +811,22 @@ proc Telemetry_Manager_ask_remove {n} {
 }
 
 #
-# Telemetry_Manager_remove remove a Telemetry_Manager from the list.
+# Telemaster_remove remove a Telemaster from the list.
 #
-proc Telemetry_Manager_remove {n} {
-	upvar #0 Telemetry_Manager_config config
-	upvar #0 Telemetry_Manager_info info
+proc Telemaster_remove {n} {
+	upvar #0 Telemaster_config config
+	upvar #0 Telemaster_info info
 
-	# Find the Telemetry_Manager in our list.
+	# Find the Telemaster in our list.
 	set index [lsearch $info(dev_list) $n]
 	
 	# If a remove window exists, destroy it
 	set w $info(window)\.remove$n
 	if {[winfo exists $w]} {destroy $w}
 
-	# Exit if the Telemetry_Manager does not exist.
+	# Exit if the Telemaster does not exist.
 	if {$index < 0} {
-		Telemetry_Manager_print "ERROR: No Telemetry_Manager with list index $n\."
+		Telemaster_print "ERROR: No Telemaster with list index $n\."
 		return ""
 	}
 	
@@ -848,14 +844,14 @@ proc Telemetry_Manager_remove {n} {
 }
 
 #
-# Telemetry_Manager_add_device adds a new Telemetry_Manager to the list.
+# Telemaster_add_device adds a new Telemaster to the list.
 #
-proc Telemetry_Manager_add_device {} {
-	upvar #0 Telemetry_Manager_config config
-	upvar #0 Telemetry_Manager_info info
+proc Telemaster_add_device {} {
+	upvar #0 Telemaster_config config
+	upvar #0 Telemaster_info info
 
 	# Delete the list display.
-	Telemetry_Manager_undraw_list
+	Telemaster_undraw_list
 	
 	# Find a new index for this sensor, add the new id to the list.
 	set n 1
@@ -874,17 +870,17 @@ proc Telemetry_Manager_add_device {} {
 	set info(dev$n\_version) "?"
 	
 	# Re-draw the sensor list.
-	Telemetry_Manager_draw_list
+	Telemaster_draw_list
 	
 	return ""
 }
 
 #
-# Telemetry_Manager_save_list save a Telemetry_Manager list to disk.
+# Telemaster_save_list save a Telemaster list to disk.
 #
-proc Telemetry_Manager_save_list {{fn ""}} {
-	upvar #0 Telemetry_Manager_config config
-	upvar #0 Telemetry_Manager_info info
+proc Telemaster_save_list {{fn ""}} {
+	upvar #0 Telemaster_config config
+	upvar #0 Telemaster_info info
 	
 	# Try to get a valid file name.
 	if {$fn == ""} {
@@ -892,31 +888,31 @@ proc Telemetry_Manager_save_list {{fn ""}} {
 		if {$fn == ""} {return ""}
 	}
 
-	# Write Telemetry_Manager list to disk.
+	# Write Telemaster list to disk.
 	set f [open $fn w]
-	puts $f "set Telemetry_Manager_info(dev_list) \"$info(dev_list)\""
+	puts $f "set Telemaster_info(dev_list) \"$info(dev_list)\""
 	foreach n $info(dev_list) {
 		foreach p {id version} {
 			set e "dev$n\_$p"
-			puts $f "set Telemetry_Manager_info($e) \"[set info($e)]\"" 
+			puts $f "set Telemaster_info($e) \"[set info($e)]\"" 
 		}
 	}
 	close $f
 	
-	# Change the Telemetry_Manager list file parameter.
+	# Change the Telemaster list file parameter.
 	set config(dev_list_file) $fn
 
 	return ""
 }
 
 #
-# Telemetry_Manager_load_list loads a Telemetry_Manager list from disk. If we
+# Telemaster_load_list loads a Telemaster list from disk. If we
 # don't specify the list file name, the routine uses a browser to get a file
 # name.
 #
-proc Telemetry_Manager_load_list {{fn ""}} {
-	upvar #0 Telemetry_Manager_config config
-	upvar #0 Telemetry_Manager_info info
+proc Telemaster_load_list {{fn ""}} {
+	upvar #0 Telemaster_config config
+	upvar #0 Telemaster_info info
 	
 	# Try to get a valid file name.
 	if {$fn == ""} {
@@ -926,12 +922,12 @@ proc Telemetry_Manager_load_list {{fn ""}} {
 		if {![file exists $fn]} {return ""}
 	}
 
-	# Undraw the list, run the Telemetry_Manager list file, and re-draw the list.
+	# Undraw the list, run the Telemaster list file, and re-draw the list.
 	if {[catch {
-		Telemetry_Manager_undraw_list	
+		Telemaster_undraw_list	
 		set info(dev_list) [list]
 		uplevel #0 [list source $fn]
-		Telemetry_Manager_draw_list
+		Telemaster_draw_list
 		foreach n $info(dev_list) {
 			LWDAQ_set_bg $info(dev$n\_state) $config(toff_color)
 			set info(dev$n\_runtime_l) "0"
@@ -940,24 +936,24 @@ proc Telemetry_Manager_load_list {{fn ""}} {
 			set info(dev$n\_version) "?"	
 		}
 	} error_message]} {
-		Telemetry_Manager_print "ERROR: $error_message\."
+		Telemaster_print "ERROR: $error_message\."
 		return
 	}
 	
-	# Change the Telemetry_Manager list file name to match the newly-loaded file.
+	# Change the Telemaster list file name to match the newly-loaded file.
 	set config(dev_list_file) $fn
 	
 	return ""
 }
 
 #
-# Telemetry_Manager_rename_device changes the device name from one value to
+# Telemaster_rename_device changes the device name from one value to
 # another, overwriting any pre-existing device of the new name, and deleging the
 # device under the old name.
 #
-proc Telemetry_Manager_rename_device {n m} {
-	upvar #0 Telemetry_Manager_config config
-	upvar #0 Telemetry_Manager_info info
+proc Telemaster_rename_device {n m} {
+	upvar #0 Telemaster_config config
+	upvar #0 Telemaster_info info
 
 	set parameters [array name info]
 	foreach p $parameters {
@@ -971,20 +967,20 @@ proc Telemetry_Manager_rename_device {n m} {
 }
 
 #
-# Telemetry_Manager_refresh_list assigns ascending, consecutive device numbers
-# to the existing rows of the device list. It clears all state indication colors
-# and battery values.
+# Telemaster_refresh_list assigns ascending, consecutive device numbers
+# to the existing rows of the device list. It clears all state indication colors,
+# version numbers, and run-time counter values.
 #
-proc Telemetry_Manager_refresh_list {{fn ""}} {
-	upvar #0 Telemetry_Manager_config config
-	upvar #0 Telemetry_Manager_info info
+proc Telemaster_refresh_list {{fn ""}} {
+	upvar #0 Telemaster_config config
+	upvar #0 Telemaster_info info
 	
-	Telemetry_Manager_undraw_list	
+	Telemaster_undraw_list	
 
 	set new_list [list]
 	set m 1000
 	foreach n $info(dev_list) {
-		Telemetry_Manager_rename_device $n $m
+		Telemaster_rename_device $n $m
 		lappend new_list "$m $info(dev$m\_id)"
 		incr m
 	}
@@ -994,7 +990,7 @@ proc Telemetry_Manager_refresh_list {{fn ""}} {
 	set m 1
 	foreach dev $new_list {
 		set n [lindex $dev 0]
-		Telemetry_Manager_rename_device $n $m
+		Telemaster_rename_device $n $m
 		set info(dev$m\_days) "?"
 		set info(dev$n\_version) "?"	
 		lappend info(dev_list) $m
@@ -1002,13 +998,13 @@ proc Telemetry_Manager_refresh_list {{fn ""}} {
 	}
 	unset new_list
 	
-	Telemetry_Manager_draw_list
+	Telemaster_draw_list
 	
 	return ""
 }
 
 #
-# Telemetry_Manager_configurator opens a new window that allows the user to upload
+# Telemaster_configurator opens a new window that allows the user to upload
 # bytes to the non-volatile memory of a telemetry device. We pass as an argument
 # the index of a device in our device list. The routine will look up the
 # identifier of this device. If the identifier is 0xFFFF, all devices will be
@@ -1019,9 +1015,9 @@ proc Telemetry_Manager_refresh_list {{fn ""}} {
 # hex values in the 0xFF format. Comments may be added after a value by using
 # a semicolon.
 #
-proc Telemetry_Manager_configurator {n} {
-	upvar #0 Telemetry_Manager_config config
-	upvar #0 Telemetry_Manager_info info
+proc Telemaster_configurator {n} {
+	upvar #0 Telemaster_config config
+	upvar #0 Telemaster_info info
 	
 	# Set the device id in the programmer panel equal to the identifier of
 	# device "n" in our device list.
@@ -1035,29 +1031,29 @@ proc Telemetry_Manager_configurator {n} {
 		return ""
 	}
 	toplevel $w
-	wm title $w "Telemetry Manager $info(version) Device Programmer"
+	wm title $w "Telemaster $info(version) Device Programmer"
 	
 	set f [frame $w.controls]
 	pack $f -side top -fill x
 	
-	label $f.state -textvariable Telemetry_Manager_info(config_control) \
+	label $f.state -textvariable Telemaster_info(config_control) \
 		-width 12 -fg blue
 	pack $f.state -side left -expand 1
 
 	label $f.idl -text "Device:"
-	entry $f.ide -textvariable Telemetry_Manager_config(config_id) -width 7
+	entry $f.ide -textvariable Telemaster_config(config_id) -width 7
 	pack $f.idl $f.ide -side left -expand 1
 
 	label $f.addrl -text "Address:"
-	entry $f.addre -textvariable Telemetry_Manager_config(config_addr) -width 8
+	entry $f.addre -textvariable Telemaster_config(config_addr) -width 8
 	pack $f.addrl $f.addre -side left -expand 1
 	
 	button $f.upload -text "Upload" -command \
-		"LWDAQ_post Telemetry_Manager_upload"
+		"LWDAQ_post Telemaster_upload"
 	pack $f.upload -side left -expand 1
 
 	button $f.stop -text "Stop" -command {
-		set Telemetry_Manager_info(config_control) "Stop"
+		set Telemaster_info(config_control) "Stop"
 	}
 	pack $f.stop -side left -expand 1
 
@@ -1065,12 +1061,12 @@ proc Telemetry_Manager_configurator {n} {
 	pack $f -side top -fill x
 	
 	label $f.lprogram -text "File:" -fg $config(label_color)
-	entry $f.eprogram -textvariable Telemetry_Manager_config(config_file) -width 60
+	entry $f.eprogram -textvariable Telemaster_config(config_file) -width 60
 	pack $f.lprogram $f.eprogram -side left -expand 1
 
 	foreach a {Browse Edit} {
 		set b [string tolower $a]
-		button $f.$b -text $a -command "LWDAQ_post Telemetry_Manager_configurator_$b"
+		button $f.$b -text $a -command "LWDAQ_post Telemaster_configurator_$b"
 		pack $f.$b -side left -expand 1
 	}
 	
@@ -1081,12 +1077,12 @@ proc Telemetry_Manager_configurator {n} {
 }
 
 #
-# Telemetry_Manager_configurator_browse opens a file browser to select the program
+# Telemaster_configurator_browse opens a file browser to select the program
 # file.
 #
-proc Telemetry_Manager_configurator_browse {} {
-	upvar #0 Telemetry_Manager_config config
-	upvar #0 Telemetry_Manager_info info
+proc Telemaster_configurator_browse {} {
+	upvar #0 Telemaster_config config
+	upvar #0 Telemaster_info info
 
 	set fn [LWDAQ_get_file_name 0 [file dirname $config(config_file)]]
 	if {$fn != ""} {set config(config_file) $fn}
@@ -1094,11 +1090,11 @@ proc Telemetry_Manager_configurator_browse {} {
 }
 
 #
-# Telemetry_Manager_configurator_edit opens the data file in an editor window.
+# Telemaster_configurator_edit opens the data file in an editor window.
 #
-proc Telemetry_Manager_configurator_edit {} {
-	upvar #0 Telemetry_Manager_config config
-	upvar #0 Telemetry_Manager_info info
+proc Telemaster_configurator_edit {} {
+	upvar #0 Telemaster_config config
+	upvar #0 Telemaster_info info
 
 	if {[winfo exists $info(config_ew)]} {
 		raise $info(config_ew)
@@ -1109,7 +1105,7 @@ proc Telemetry_Manager_configurator_edit {} {
 }
 
 #
-# Telemetry_Manager_upload either receives a string of decimal and hexadecimal
+# Telemaster_upload either receives a string of decimal and hexadecimal
 # byte values as its final argument, or reads such a string bytes from a text
 # file. When reading from a text file, the routine deletes comments that begin
 # with a semicolon and end with a newline, replacing them with a space. The
@@ -1128,11 +1124,11 @@ proc Telemetry_Manager_configurator_edit {} {
 # to the given address, then posts itself to the LWDAQ event queue with the
 # remaining bytes as data and an address incremented by the segment length. By
 # posting itself to the event queue, the upload process allows the Receiver
-# Instrument and the Telemetry Manager Monitor to continue operating.
+# Instrument and the Telemaster Monitor to continue operating.
 #
-proc Telemetry_Manager_upload {{id ""} {addr ""} {data ""}} {
-	upvar #0 Telemetry_Manager_config config
-	upvar #0 Telemetry_Manager_info info
+proc Telemaster_upload {{id ""} {addr ""} {data ""}} {
+	upvar #0 Telemaster_config config
+	upvar #0 Telemaster_info info
 	
 	# If the control has been set to Stop, then do so.
 	if {$info(config_control) == "Stop"} {
@@ -1211,7 +1207,7 @@ proc Telemetry_Manager_upload {{id ""} {addr ""} {data ""}} {
 	# Compose the upload command and transmit.
 	set commands [list $info(op_nvmwr) [llength $segment] $addr_h $addr_l]
 	set commands [concat $commands $segment]
-	Telemetry_Manager_transmit $id $commands
+	Telemaster_transmit $id $commands
 	
 	# Increment the address.
 	set addr [expr $addr + [llength $segment]]
@@ -1219,7 +1215,7 @@ proc Telemetry_Manager_upload {{id ""} {addr ""} {data ""}} {
 	# If we have more data to transmit, post another upload to the
 	# event queue.
 	if {[llength $data] >= $info(config_seglen)} {
-		LWDAQ_post [list Telemetry_Manager_upload $id $addr $data]
+		LWDAQ_post [list Telemaster_upload $id $addr $data]
 	} else {
 		set info(config_control) "Idle"
 	}
@@ -1229,11 +1225,11 @@ proc Telemetry_Manager_upload {{id ""} {addr ""} {data ""}} {
 }
 
 #
-# Telemetry_Manager_open opens the tool window and makes all its controls.
+# Telemaster_open opens the tool window and makes all its controls.
 #
-proc Telemetry_Manager_open {} {
-	upvar #0 Telemetry_Manager_config config
-	upvar #0 Telemetry_Manager_info info
+proc Telemaster_open {} {
+	upvar #0 Telemaster_config config
+	upvar #0 Telemaster_info info
 
 	set w [LWDAQ_tool_open $info(name)]
 	if {$w == ""} {return ""}
@@ -1242,15 +1238,15 @@ proc Telemetry_Manager_open {} {
 	frame $f
 	pack $f -side top -fill x
 	
-	label $f.state -textvariable Telemetry_Manager_info(state) -width 12 -fg blue
+	label $f.state -textvariable Telemaster_info(state) -width 12 -fg blue
 	pack $f.state -side left -expand 1
 	
 	label $f.laddr -text "ip_addr:" -fg $config(label_color)
-	entry $f.eaddr -textvariable Telemetry_Manager_config(ip_addr) -width 16
+	entry $f.eaddr -textvariable Telemaster_config(ip_addr) -width 16
 	pack $f.laddr $f.eaddr -side left -expand 1
 
 	label $f.lsckt -text "driver_socket:" -fg $config(label_color)
-	entry $f.esckt -textvariable Telemetry_Manager_config(driver_socket) -width 4
+	entry $f.esckt -textvariable Telemaster_config(driver_socket) -width 4
 	pack $f.lsckt $f.esckt -side left -expand 1
 
 	button $f.neuroplayer -text "Neuroplayer" -command {
@@ -1260,7 +1256,7 @@ proc Telemetry_Manager_open {} {
 
 	button $f.receiver -text "Receiver" -command {
 		set LWDAQ_config_Receiver(analysis_enable) 1
-		set LWDAQ_config_Receiver(daq_ip_addr) $Telemetry_Manager_config(ip_addr)
+		set LWDAQ_config_Receiver(daq_ip_addr) $Telemaster_config(ip_addr)
 		LWDAQ_post "LWDAQ_open Receiver"
 	}
 	pack $f.receiver -side left -expand 1
@@ -1271,7 +1267,7 @@ proc Telemetry_Manager_open {} {
 		pack $f.$b -side left -expand 1
 	}
 	
-	checkbutton $f.log -variable Telemetry_Manager_config(log_enable) -text "Log"
+	checkbutton $f.log -variable Telemaster_config(log_enable) -text "Log"
 	pack $f.log -side left -expand 1
 
 	set f $w.list
@@ -1280,43 +1276,43 @@ proc Telemetry_Manager_open {} {
 	
 	foreach a {Identify} {
 		set b [string tolower $a]
-		button $f.$b -text $a -command "LWDAQ_post Telemetry_Manager_$b"
+		button $f.$b -text $a -command "LWDAQ_post Telemaster_$b"
 		pack $f.$b -side left -expand 1
 	}
 	
 	foreach a {Add_Device Save_List Load_List Refresh_List} {
 		set b [string tolower $a]
-		button $f.$b -text $a -command "LWDAQ_post Telemetry_Manager_$b"
+		button $f.$b -text $a -command "LWDAQ_post Telemaster_$b"
 		pack $f.$b -side left -expand 1
 	}
 	
 	if {[llength $info(dev_list)] == 0} {
-		Telemetry_Manager_add_device
+		Telemaster_add_device
 	} else {
-		Telemetry_Manager_draw_list
+		Telemaster_draw_list
 	}
 
 	set info(text) [LWDAQ_text_widget $w 80 15]
 
 	# If the device list file exist, load it.
 	if {[file exists $config(dev_list_file)]} {
-		Telemetry_Manager_load_list $config(dev_list_file)
+		Telemaster_load_list $config(dev_list_file)
 	}
 	
 	return $w
 }
 
 # Start up the tool. We call the monitor routine, which sets the monitor 
-# working in the background to maintain the Telemetry_Manager status 
-Telemetry_Manager_init
-Telemetry_Manager_open
-Telemetry_Manager_monitor
+# working in the background to maintain the Telemaster status 
+Telemaster_init
+Telemaster_open
+Telemaster_monitor
 
 return ""
 
 ----------Begin Help----------
 
-http://www.opensourceinstruments.com/Electronics/A3054/Telemetry_Manager.html
+http://www.opensourceinstruments.com/Electronics/A3054/Telemaster.html
 
 ----------End Help----------
 
