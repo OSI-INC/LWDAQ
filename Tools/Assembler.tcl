@@ -28,7 +28,7 @@ proc Assembler_init {} {
 	upvar #0 Assembler_config config
 	global LWDAQ_Info LWDAQ_Driver
 	
-	LWDAQ_tool_init "Assembler" "4.4"
+	LWDAQ_tool_init "Assembler" "4.5"
 	if {[winfo exists $info(window)]} {
 		raise $info(window)
 		return ""
@@ -71,6 +71,7 @@ proc Assembler_init {} {
 	if {[file exists $info(settings_file_name)]} {
 		uplevel #0 [list source $info(settings_file_name)]
 	} 
+	Assembler_set_cpu
 
 	return ""
 }
@@ -79,19 +80,34 @@ proc Assembler_set_cpu {{cpu ""}} {
 	upvar #0 Assembler_config config
 	upvar #0 Assembler_info info
 
-	if {$cpu != ""} {
-		set config(cpu) $cpu
-	} else {
+	if {$cpu == ""} {
 		set cpu $config(cpu)
 	}
+	if {[lsearch -exact $info(supported_cpus) $cpu] < 0} {
+		error "Unsupported processor \"$cpu\"."
+	}
+	set config(cpu) $cpu
 
-	$info(addr_menu) delete 0 100
+	if {[lsearch -exact $info(${cpu}_addr_width) $config(addr_width)] < 0} {
+		set config(addr_width) $info(${cpu}_default_addr_width)
+	}
+	if {[lsearch -exact $info(${cpu}_formats) $config(output_format)] < 0} {
+		set config(output_format) $info(${cpu}_default_format)
+	}
+}
+
+proc Assembler_refresh_cpu_menus {} {
+	upvar #0 Assembler_config config
+	upvar #0 Assembler_info info
+
+	set cpu $config(cpu)
+	$info(addr_menu) delete 0 end
 	foreach width [set info($cpu\_addr_width)] {
 		$info(addr_menu) add command -label $width \
 			-command [list set Assembler_config(addr_width) $width]
 	}
 
-	$info(format_menu) delete 0 100
+	$info(format_menu) delete 0 end
 	foreach f [set info($cpu\_formats)] {
 		$info(format_menu) add command -label $f \
 			-command [list set Assembler_config(output_format) $f]
@@ -901,24 +917,26 @@ proc Assembler_open {} {
 	pack $f -side top -fill x
 
 	label $f.lcpu -text "Processor:"
-	tk_optionMenu $f.mcpu Assembler_config(cpu) "OSR8"
+	tk_optionMenu $f.mcpu Assembler_config(cpu) $config(cpu)
 	set info(cpu_menu) $f.mcpu.menu
 	pack $f.lcpu $f.mcpu -side left -expand 1		
 	$info(cpu_menu) delete 0 100
 	foreach a $info(supported_cpus) {
 		$info(cpu_menu) add command -label $a \
-			-command [list Assembler_set_cpu $a]
+			-command "[list Assembler_set_cpu $a]\nAssembler_refresh_cpu_menus"
 	}
 
 	label $f.laddr -text "Address Width:"
-	tk_optionMenu $f.maddr Assembler_config(addr_width) "8" 
+	tk_optionMenu $f.maddr Assembler_config(addr_width) $config(addr_width)
 	set info(addr_menu) $f.maddr.menu
 	pack $f.laddr $f.maddr -side left -expand 1		
 
 	label $f.lformat -text "Output Format:"
-	tk_optionMenu $f.mformat Assembler_config(output_format) "Binary"
+	tk_optionMenu $f.mformat Assembler_config(output_format) $config(output_format)
 	set info(format_menu) $f.mformat.menu
 	pack $f.lformat $f.mformat -side left -expand 1
+
+	Assembler_refresh_cpu_menus
 
 	checkbutton $f.fileout -variable Assembler_config(ofn_write) -text "Write"
 	pack $f.fileout -side left -expand 1	
@@ -945,7 +963,6 @@ proc Assembler_open {} {
 Assembler_init
 Assembler_open
 Assembler_load
-Assembler_set_cpu
 
 return ""
 
