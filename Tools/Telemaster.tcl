@@ -1186,13 +1186,16 @@ proc Telemaster_cpconfiguration {} {
         set rate($i) [Telemaster_cprate $p(cp_x${i}_rate)]
         if {$rate($i) > 0} {lappend rates $rate($i)}
         set ch($i) [Telemaster_cpbyte $p(cp_x${i}_channel) "X$i channel"]
-        set shift 7
-        if {$rate($i) > 0} {
+        if {$rate($i) == 0} {
+            # A shift of seven disables acquisition.
+            set shift 7
+        } elseif {$i == 4 && $p(cp_x4_single)} {
+            # Set X4SS and shift the single sample left four places.
+            set shift [expr {4 | 0x08}]
+        } else {
             set shift 0
             for {set r $rate($i)} {$r > 64} {set r [expr {$r/2}]} {incr shift}
         }
-        if {$i == 4 && $p(cp_x4_single) && $rate($i)>0} {set shift 4}
-        if {$i == 4 && $p(cp_x4_single) && $rate($i)>0} {set shift [expr {$shift | 8}]}
         lset b [expr {11+$i}] $shift
     }
     set accrate [Telemaster_cprate $p(cp_acc_rate)]
