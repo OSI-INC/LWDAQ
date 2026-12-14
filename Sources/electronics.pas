@@ -951,7 +951,7 @@ const
 	aux_reserve_ids=15;
 	set_size=16;
 	clock_period=256;
-	min_period=16;
+	min_period=8;
 	max_period=2048;
 	max_duplicate_separation=16;
 	max_print_length=long_string_length;

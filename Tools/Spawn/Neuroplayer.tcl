@@ -615,6 +615,7 @@ proc Neuroplayer_init {} {
 	set config(export_txt_header) ""
 	set info(export_start_s) "0000000000"
 	set info(export_end_s) $info(export_start_s)
+	set info(export_actual_end_s) $info(export_start_s)
 	set config(export_start_datetime) [Neuroplayer_clock_convert $info(export_start_s)]
 	set config(export_duration) 60
 	set config(export_dir) "~/Desktop"
@@ -863,6 +864,9 @@ proc Neuroplayer_play_time_format {play_time} {
 proc Neuroplayer_pick {name {post 0}} {
 	upvar #0 Neuroplayer_config config
 	upvar #0 Neuroplayer_info info
+
+	# Abort if we don't have graphics.
+	if {!$info(gui)} {return ""}
 
 	# If we call this routine from a button, we prefer to post
 	# its execution to the event queue, and this we can do by
@@ -5066,30 +5070,74 @@ proc Neuroexporter_ndf_create {sfn} {
 }
 
 #
+# Neuroexporter_ndf_ids returns the channel identifiers in the order in which
+# we will combine the signals for NDF export. We reserve channel zero for clock
+# messages and allow only one signal per channel.
+#
+proc Neuroexporter_ndf_ids {} {
+	upvar #0 Neuroplayer_info info
+	upvar #0 Neuroplayer_config config
+
+	set ids [list]
+	foreach channel $config(channel_selector) {
+		set id [lindex [split $channel :] 0]
+		if {$id == "*"} {
+			error "Use Autofill or enter the channel select string by hand."
+		}
+		if {![string is integer -strict $id] \
+				|| ($id < $info(min_id)) || ($id > $info(max_id))} {
+			error "Invalid NDF signal channel \"$id\"."
+		}
+		if {[lsearch -exact -integer $ids $id] >= 0} {
+			error "Duplicate NDF signal channel $id."
+		}
+		lappend ids $id
+	}
+	if {![llength $ids]} {error "No channels selected for NDF export."}
+	return $ids
+}
+
+#
 # Neuroexporter_ndf_combine combines the signals in the export buffer into a
 # single block of NDF data. We interleave the signal samples with one another
 # and with clock messages, assigning timestamps according to the number of
-# samples in each signal and the duration of the playback interval. We return
-# the binary data block, ready for appending to the export archive.
+# samples in each signal and the duration of the playback interval. A processor
+# can change the sample rate to any of the rates in default_sps. We reject
+# empty signals and signals with unsupported sample rates. We return the binary
+# data block, ready for appending to the export archive.
 #
 proc Neuroexporter_ndf_combine {} {
 	upvar #0 Neuroplayer_info info
 	upvar #0 Neuroplayer_config config
 
+	# A debug flag.
 	set debug 0
 	
-	set interval_length [expr round($info(play_interval_copy) * $info(tick_frequency))]
+	# Set up some variables, including interval length in clock ticks.
+	set interval_length [expr round($info(play_interval_copy) \
+		* $info(tick_frequency))]
 	set step $info(ticks_per_clock)
+	set ids [Neuroexporter_ndf_ids]
 	set num_channels [llength $info(export_buffer)]
-	
+	if {$num_channels != [llength $ids]} {
+		error "Number of buffered signals does not match channel selection."
+	}
+
+	# Check the sample rate before we divide to obtain the period. Integer
+	# division can give us the same period for two different sample rates.
 	for {set i 0} {$i < $num_channels} {incr i} {
-		set length_$i [llength [lindex $info(export_buffer) $i]]
-		set period_$i [expr $interval_length / [set length_$i]]
+		set id [lindex $ids $i]
+		set length [llength [lindex $info(export_buffer) $i]]
+		if {$length == 0} {error "Empty signal on channel $id."}
+		set sps [expr 1.0 * $length / $info(play_interval_copy)]
+		if {([lsearch -exact -real $config(default_sps) $sps] < 0) \
+				|| ($interval_length % $length != 0)} {
+			error "Invalid sample rate $sps SPS on channel $id."
+		}
+		set period_$i [expr {$interval_length / $length}]
 		if {[set period_$i] < $step} {set step [set period_$i]}
 		set index_$i 0
-		set key [lindex $config(channel_selector) $i]
-		set key [split $key ":"]
-		set id_$i [lindex $key 0]
+		set id_$i $id
 	}
 	
 	if {$debug} {
@@ -5097,10 +5145,10 @@ proc Neuroexporter_ndf_combine {} {
 	}
 	
 	set ts $info(export_timestamp)
-	set info(export_timestamp) [expr $ts + $interval_length]
+	set end_ts [expr {$ts + $interval_length}]
 	
 	set data ""
-	while {$ts < $info(export_timestamp)} {
+	while {$ts < $end_ts} {
 		if {$ts % $info(ticks_per_clock) == "0"} {
 			append data [binary format cSc "0" \
 				[expr ($ts % 0x01000000) / 0x100] [expr 0xF0] ]
@@ -5116,7 +5164,7 @@ proc Neuroexporter_ndf_combine {} {
 		set ts [expr $ts + $step]
 	}
 	
-	set info(export_timestamp) [expr $info(export_timestamp) % 0x01000000]
+	set info(export_timestamp) [expr {$end_ts % 0x01000000}]
 	
 	if {$debug} {
 		for {set i 0} {$i < 10} {incr i} {
@@ -5235,6 +5283,15 @@ proc Neuroexporter_export {{cmd "Start"}} {
 			return ""
 		}
 		
+		# Check the NDF channel identifiers before we delete any existing
+		# export files.
+		if {($config(export_format) == "NDF") && $config(export_signal)} {
+			if {[catch {Neuroexporter_ndf_ids} message]} {
+				LWDAQ_print $t "ERROR: $message"
+				return ""
+			}
+		}
+
 		# Clean up after possible prior aborted exports.
 		LWDAQ_process_stop $info(export_concat_pid)
 		set info(export_concat_pid) "0"
@@ -5256,6 +5313,7 @@ proc Neuroexporter_export {{cmd "Start"}} {
 		set info(export_size_s) "0"
 		set info(export_start_s) $start_s
 		set info(export_end_s) [expr $info(export_start_s) + $duration_s]
+		set info(export_actual_end_s) $info(export_start_s)
 		set start_archive_time [format %.1f [expr \
 			$info(export_start_s) \
 			- [Neuroplayer_clock_convert $info(start_datetime)]]]
@@ -5273,7 +5331,8 @@ proc Neuroexporter_export {{cmd "Start"}} {
 				in archive [file tail $config(play_file)],\
 				stop at $info(export_end_s) s."
 				
-			# Check the channel select string and clean up existing export files.
+			# Check the entire channel select string before we delete any
+			# existing export files.
 			set config(channel_selector) [string trim $config(channel_selector)]
 			set signals [list]
 			foreach channel $config(channel_selector) {
@@ -5301,14 +5360,17 @@ proc Neuroexporter_export {{cmd "Start"}} {
 					LWDAQ_post "Neuroexporter_export Abort"
 					return ""
 				}
-				if {[lsearch $config(default_sps) $sps] < 0} {
+				if {[lsearch -exact $config(default_sps) $sps] < 0} {
 					LWDAQ_print $t \
 						"ERROR: Invalid sample rate \"$sps\", aborting export."
 					LWDAQ_post "Neuroexporter_export Abort"
 					return ""
 				}
 				lappend signals $id $sps
-						
+			}
+
+			# Prepare the export files for each selected channel.
+			foreach {id sps} $signals {
 				if {$config(export_signal)} {
 					if {$config(export_combine)} {
 						set sfn [file join $config(export_dir) \
@@ -5668,13 +5730,11 @@ proc Neuroexporter_export {{cmd "Start"}} {
 						-i [file nativename $vfn] \
 						-c:v copy $nvfn >> $info(video_export_log)
 						
-					# We now have a file Extracted_V$vt.mp4. We want to change
-					# the name to V$vt.mp4 in the scratch directory. But we may
-					# have created V$vt\.mp4 with a previous extraction, and
-					# just now extracted our boundary segment from this file. So
-					# we delete V$vt.mp4 if it exists, and only then do we
-					# rename our boundary segment to a proper timestamp video
-					# name.
+					# We rename Boundary_V$vt.mp4 to V$vt.mp4 in the scratch
+					# directory. If we have padded or trimmed the video,
+					# V$vt.mp4 may be the file from which we have just extracted
+					# our boundary segment. We can now delete this file before
+					# renaming the boundary segment.
 					set vfn V$vt\.mp4
 					catch {file delete $vfn}
 					file rename $nvfn $vfn
@@ -5731,10 +5791,11 @@ proc Neuroexporter_export {{cmd "Start"}} {
 		return ""
 	}
 
-	# The exporter Play command is executed by the player just after processing of
-	# each selected channel. In the Play code below, we will be exporting one channel
-	# to disk. All our disk formats allow us to write one channel as a block to the
-	# output file. 
+	# The player executes the exporter Play command after processing each
+	# selected channel. For TXT, BIN, and EDF export, we write one channel at a
+	# time to disk. For NDF export, we save each signal in the export buffer.
+	# When we have the last channel of the interval, we interleave the samples
+	# of all channels with clock messages and write the entire interval to disk.
 	if {$cmd == "Play"} {	
 	
 		# Check the current state of the exporter is "Play", or else we will ignore
@@ -5759,16 +5820,11 @@ proc Neuroexporter_export {{cmd "Start"}} {
 		# interval, and the next file's time stamp is after the export end time.
 		if {$interval_start_s < $info(export_end_s)} {
 		
-			# Write the signal to disk, or in the case of NDF export, write the
-			# signal to a buffer. The signal has been reconstructed and possibly
-			# processed. Raw samples are sixteen-bit unsigned integers.
-			# Processed samples might be real-valued, but they must still lie in
-			# the range 0..65535. We save these in a manner suitable for each
-			# export format. If we are combining multiple channels into one
-			# file, we will write the same data to the combined file. Our export
-			# file or buffer will receive consecutive blocks of data from the
-			# exported channels. If we have the export_loss_replace flag set, we
-			# will replace the signal with all null-values before export.
+			# We write the signal to disk, or save it in the export buffer for
+			# NDF export. If we have enabled export_loss_replace and reception
+			# falls below min_reception, we replace every sample of this channel
+			# in the current interval with export_null_value. We express loss as
+			# a percentage and min_reception as a fraction.
 			if {$config(export_signal)} {
 				if {$config(export_combine)} {
 					set sfn [file join $config(export_dir) \
@@ -5785,7 +5841,7 @@ proc Neuroexporter_export {{cmd "Start"}} {
 						[lindex $config(channel_selector) end]]
 						
 				if {$config(export_loss_replace)} {
-					if {$info(loss) > 1 - $config(min_reception)} {
+					if {$info(loss) > 100.0-100*$config(min_reception)} {
 						set replace_values ""
 						foreach value $info(values) {
 							lappend replace_values $config(export_null_value)
@@ -5822,26 +5878,28 @@ proc Neuroexporter_export {{cmd "Start"}} {
 					EDF_append $sfn $info(values)
 					
 				} elseif {$config(export_format) == "NDF"} {
-					if {![file exists $sfn]} {
-						LWDAQ_print $t "ERROR: File \"$sfn\" no longer exists."
-						return ""
-					}
 					if {$first_channel} {
 						set info(export_buffer) [list]		
 					} 
 					lappend info(export_buffer) $info(values)
 					if {$last_channel} {
-						set data [Neuroexporter_ndf_combine]
-						LWDAQ_ndf_data_append $sfn $data
+						if {[catch {
+							set data [Neuroexporter_ndf_combine]
+							LWDAQ_ndf_data_append $sfn $data
+						} message]} {
+							LWDAQ_print $t "ERROR: $message"
+							set info(export_buffer) [list]
+							Neuroexporter_export Abort
+							return ""
+						}
 					}
 				}
 			}
 	
-			# Write tracker centroid and powers to disk. The tracker values are
-			# stored in each channel's tracker history. The history is a list of
-			# tracker measurements, which we call "slices". The list begins with
-			# the last slice of the previous interval, so we will ignore that
-			# slice in the code below. There follow f_s * T_p slices for the
+			# Write tracker centroid and powers to disk. Each channel's track
+			# is a list of tracker measurements, which we call "slices". The
+			# first slice supplies the initial position for the filter, so we
+			# omit it from our export. There follow f_s * T_p slices for the
 			# current interval, where f_s is the tracker sample rate and T_p is
 			# the playback interval length. Each slice is a list of
 			# floating-point numbers. They begin with the unfiltered centroid
@@ -5898,7 +5956,7 @@ proc Neuroexporter_export {{cmd "Start"}} {
 						}
 						if {$config(export_powers)} {
 							foreach p [lrange $slice 7 end] {
-								if {![string is double -strict $v]} {set v 0.0}
+								if {![string is double -strict $p]} {set p 0.0}
 								append export_bytes [binary format c [expr round($p)]]
 							}
 						}
@@ -5913,14 +5971,15 @@ proc Neuroexporter_export {{cmd "Start"}} {
 				}
 			}
 
-			# Write activity to disk. We use the same tracker history we
-			# describe in the comment above. Its seventh element (number six) is
-			# the activity in centimeters per second. For text, we print the
-			# real-valued activity in cm/s. For binary, we multiply by ten then
-			# round and write as a two-byte unsigned integer in big-endian
-			# format. For EDF, we fit the range min_activity to max_activity
-			# into the integer range 0-65535 before passing to our EDF append
-			# routine.
+			# We write the activity to disk, omitting the first slice of the
+			# track. The seventh element of each slice is the activity in coil
+			# coordinate units per second. We assume the coordinates are in
+			# centimeters. For TXT export, we write the activity in cm/s to two
+			# decimal places. For BIN export, we convert to mm/s, round to the
+			# nearest integer, and write two bytes in big-endian order. For EDF
+			# export, we convert to mm/s and scale the range zero to
+			# export_activity_max to the range 0..65535. We pass 65535 to
+			# EDF_append for any activity at or above the maximum.
 			if {$config(export_activity)} {
 				upvar #0 Neuroplayer_info(track_$info(channel_num)) track
 				if {![info exists track]} {
@@ -5995,10 +6054,12 @@ proc Neuroexporter_export {{cmd "Start"}} {
 		if {[string match "$info(channel_num):*" \
 				[lindex $config(channel_selector) end]]} {
 			
-			# If we recorded this interval, increment the export size.
+			# If we recorded this interval, increment the export size and save
+			# the end time of the interval.
 			if {$interval_start_s < $info(export_end_s)} {
 				set info(export_size_s) \
 					[expr $info(export_size_s) + $info(play_interval_copy)]
+				set info(export_actual_end_s) $interval_end_s
 			}
 
 			# If the end of the interval has reached the end time, we stop the
@@ -6019,17 +6080,19 @@ proc Neuroexporter_export {{cmd "Start"}} {
 					set info(export_backup) 0
 				}
 
-				# Report on export conclusion, including issuing warnings for
-				# imperfect agreement between requested and actual span and
-				# duration.
-				set requested [format %.0f [expr $config(export_duration)]]
+				# Report the duration of the exported recording and the time
+				# spanned by its intervals. We issue a warning if we have
+				# exported less recording time than requested, or if the
+				# recording spans more time than requested.
+				set requested [expr $info(export_end_s) - $info(export_start_s)]
 				set missing [format %.1f [expr $requested - $info(export_size_s)]]
-				set span [format %.1f [expr $info(export_end_s) - $info(export_start_s)]]
+				set span [format %.1f [expr $info(export_actual_end_s) \
+					- $info(export_start_s)]]
 				set excess [format %.1f [expr $span - $requested]]
 				LWDAQ_print $t "Exported $info(export_size_s) s\
 					of requested $requested s,\
-					spanning $span s\
-					from $info(export_start_s) s to $info(export_end_s) s."
+					spanning $span s from $info(export_start_s) s\
+					to $info(export_actual_end_s) s."
 				if {$missing > 0} {
 					LWDAQ_print $t "WARNING: Export contains $missing s\
 						less recording time than requested."
@@ -6049,7 +6112,6 @@ proc Neuroexporter_export {{cmd "Start"}} {
 						[expr [clock seconds] - $info(export_run_start)] s." purple
 					LWDAQ_post "Neuroexporter_export Repeat" 
 				} {
-					LWDAQ_print $t "Waiting for video extractions to complete."
 					LWDAQ_post "Neuroexporter_export Video"
 				}
 			}		
@@ -6061,10 +6123,10 @@ proc Neuroexporter_export {{cmd "Start"}} {
 	# list prepared by the Start command. 
 	if {$cmd == "Video"} {
 	
-		# If the Exporter is in its Wait state, it has completed export of signals
-		# from NDF files, and is now giving the Video command an opportunity to 
-		# perform concatination of its segment lis. We start the concatination
-		# process and set the state to Concat.
+		# We enter the Wait state when we have completed export of signals
+		# from NDF files, or upon completion of the Start command if we are
+		# exporting video alone. We now start the concatenation of our video
+		# segments and enter the Concat state.
 		if {$info(export_state) == "Wait"} {
 			set num_files [llength $info(export_vfl)]
 			LWDAQ_print $t "Concatinating $num_files video segments,\
@@ -6073,26 +6135,38 @@ proc Neuroexporter_export {{cmd "Start"}} {
 			LWDAQ_print $t "Concatination will take approximately\
 				[expr $config(export_duration)/600] s on a 1-GHz CPU."
 
-			set info(export_state) "Concat"
-			cd $info(video_export_scratch)
-			set clf [open concat_list.txt w]
-			foreach vfn $info(export_vfl) {
-				puts $clf "file [regsub -all {\\} [file nativename $vfn] {\\\\}]"
+			# We ask ffmpeg to report only errors and direct its standard
+			# error output to the concatenation log.
+			if {[catch {
+				cd $info(video_export_scratch)
+				set clf [open concat_list.txt w]
+				try {
+					foreach vfn $info(export_vfl) {
+						set fn [regsub -all {\\} [file nativename $vfn] {\\\\}]
+						puts $clf "file $fn"
+					}
+				} finally {
+					close $clf
+				}
+				file delete Export.mp4
+				set info(export_concat_pid) [exec $info(ffmpeg) \
+					-nostdin -f concat -safe 0 -loglevel error \
+					-i concat_list.txt -c copy \
+					Export.mp4 2> $info(video_export_log) &]
+			} error_message]} {
+				LWDAQ_print $t \
+					"ERROR: Cannot start video concatenation, $error_message"
+				Neuroexporter_export Abort
+				return ""
 			}
-			close $clf
-			catch {file delete Export.mp4}
-			set info(export_concat_pid) [exec $info(ffmpeg) \
-				-nostdin -f concat -safe 0 -loglevel error \
-				-i concat_list.txt -c copy \
-				Export.mp4 > $info(video_export_log) &]
+			set info(export_state) "Concat"
 			LWDAQ_post "Neuroexporter_export Video"
 			return ""
 		}
 
-		# In the Concat state, we are watching the concatination process. When
-		# it completes, we clean up, report on the outcome of the concatination,
-		# and then execute a Repeat command to check if we should start another
-		# export.
+		# In the Concat state, we wait for ffmpeg to finish. If the
+		# concatenation fails, we abort the export. Otherwise we save the video
+		# and post the Repeat command.
 		if {$info(export_state) == "Concat"} {
 		
 			# If there is an export process running, wait a while longer.
@@ -6101,28 +6175,38 @@ proc Neuroexporter_export {{cmd "Start"}} {
 				return ""
 			}
 			
-			# Move the export file into the export directory.
-			cd $info(video_export_scratch)
-			set export_file [file join $config(export_dir) \
-				[file tail [lindex $info(export_vfl) 0]]]
-			catch {file delete $export_file}
-			file rename Export.mp4 $export_file
-			set vfi [Neuroplayer_video_info $export_file]
-			scan $vfi %d%d%f%f width height framerate vlen
-			LWDAQ_print $t "Created [file tail $export_file],\
-				ffmpeg reports length [format %.2f $vlen] s\
-				at $framerate fps."
+			set info(export_concat_pid) "0"
 
-			# If the export log contains text, errors occurred, so reveal them.
-			if {[file exists $info(video_export_log)]} {
+			# Check the concatenation log for errors and confirm that
+			# ffmpeg has produced a video of positive duration. Only
+			# then do we move the video into the export directory,
+			# replacing any previous export of the same name.
+			set log ""
+			if {[catch {
+				cd $info(video_export_scratch)
 				set elf [open $info(video_export_log) r]
 				set log [string trim [read $elf]]
 				close $elf
-				if {$log != ""} {
-					LWDAQ_print $t "Video Export Log:"
-					LWDAQ_print $t "$log" brown
+				if {$log != ""} {error "ffmpeg error log follows."}
+				if {![file exists Export.mp4] || ([file size Export.mp4] == 0)} {
+					error "no video produced by ffmpeg."
 				}
+				set vfi [Neuroplayer_video_info Export.mp4]
+				scan $vfi %d%d%f%f width height framerate vlen
+				if {$vlen <= 0} {error "invalid video duration."}
+				set export_file [file join $config(export_dir) \
+					[file tail [lindex $info(export_vfl) 0]]]
+				file rename -force Export.mp4 $export_file
+			} error_message]} {
+				LWDAQ_print $t "ERROR: Cannot complete video export, $error_message"
+				if {$log != ""} {LWDAQ_print $t $log green}
+				catch {close $elf}
+				Neuroexporter_export Abort
+				return ""
 			}
+			LWDAQ_print $t "Created [file tail $export_file],\
+				ffmpeg reports length [format %.2f $vlen] s\
+				at $framerate fps."
 			
 			# Delete video files if instructed to do so.
 			if {$config(video_export_clean)} {
@@ -6138,8 +6222,11 @@ proc Neuroexporter_export {{cmd "Start"}} {
 		}
 	}
 
-	# At the end of an export, the Repeat command checks to see if we should
-	# repeat the export starting just after the end of the previous export.
+	# The Repeat command checks to see if we should start another export. If so,
+	# we begin at the end of the last interval we exported, or at the start of
+	# the next archive if we have reached the end of the previous one. When
+	# exporting video alone, we begin at the requested end time of the previous
+	# export.
 	if {$cmd == "Repeat"} {
 		if {$info(export_state) != "Wait"} {
 			return ""
@@ -6200,10 +6287,11 @@ proc Neuroexporter_export {{cmd "Start"}} {
 }
 
 #
-# Neuroplayer_clock_jump constructs a datetime event string and instructs 
-# the Neuroplayer to jump to an archive containing the datetime specified by the 
-# user in the datetime window. If such an archive does not exist, the jump routine 
-# will issue an error.
+# Neuroplayer_clock_jump constructs an event string from the datetime entered
+# in the Clock Panel and passes it to Neuroplayer_jump. We retain the current
+# channel selection. If we cannot find an archive containing the entire playback
+# interval beginning at the specified datetime, Neuroplayer_jump reports an
+# error.
 #
 proc Neuroplayer_clock_jump {} {
 	upvar #0 Neuroplayer_info info
@@ -6229,6 +6317,9 @@ proc Neuroplayer_clock_jump {} {
 proc Neuroplayer_calibration {{name ""}} {
 	upvar #0 Neuroplayer_config config
 	upvar #0 Neuroplayer_info info
+
+	# Abort if we don't have graphics.
+	if {!$info(gui)} {return ""}
 
 	set w $info(window)\.baselines
 	if {[winfo exists $w]} {
@@ -6331,11 +6422,10 @@ proc Neuroplayer_calibration {{name ""}} {
 		}
 	}
 
-	# Determine which channels we should display, by consulting their channel
-	# alerts. We create frames to display the channels, their sample rates and
-	# their alerts and baseline powers as we go along. We show the channel
-	# number in the color it will be plotted in the Neuroplayer and
-	# Neurotracker.
+	# Determine which channels we should display by consulting the include
+	# string and the channel states. For each selected channel, we display
+	# its identifier, its plotting color, and an entry box in which we can
+	# edit its baseline power.
 	set count 0
 	for {set id $info(min_id)} {$id <= $info(max_id)} {incr id} {
 		if {$id % $info(set_size) == $info(set_size) - 1} {continue}
@@ -6378,14 +6468,12 @@ proc Neuroplayer_calibration {{name ""}} {
 # baseline power exceeding it.
 #
 proc Neuroplayer_baseline_reset {} {
-	upvar #0 Neuroplayer_config config
 	upvar #0 Neuroplayer_info info	
 
 	for {set i $info(min_id)} {$i <= $info(max_id)} {incr i} {
 		set info(bp_$i) $info(bp_reset)
 	}
 	return ""
-	Neuroplayer_print "Set baselines for all active channels to $config(bp_reset)." 
 }
 
 #
@@ -6404,11 +6492,11 @@ proc Neuroplayer_baselines_set {} {
 }
 
 #
-# Neuroplayer_baselines_write takes the existing baseline power values and
-# saves them as baseline power string in the metadata of the current playback
-# file, with the name specified in the config(bp_name) parameter. The routine
-# does not write baseline powers that meet or exceed the reset value, because
-# these are not valid.
+# Neuroplayer_baselines_write saves the baseline powers of all channels
+# whose status is not "None" in the metadata of the current playback
+# archive. We replace any existing baseline power string of the same name.
+# We include baseline powers that meet or exceed the reset value, although
+# Neuroplayer_baselines_read will ignore these values.
 #
 proc Neuroplayer_baselines_write {name} {
 	upvar #0 Neuroplayer_config config
@@ -6427,7 +6515,8 @@ proc Neuroplayer_baselines_write {name} {
 	if {$name == $info(no_name)} {
 		set pattern "<baseline>\[^<\]*</baseline>"
 	} {
-		set pattern "<baseline id=\"$name\">\[^<\]*</baseline>"
+		set escaped_name [string map [list . {\.}] $name]
+		set pattern "<baseline id=\"$escaped_name\">\[^<\]*</baseline>"
 	}
 	set metadata [string trim [regsub -all $pattern $metadata ""]]
 	
@@ -6449,10 +6538,11 @@ proc Neuroplayer_baselines_write {name} {
 }
 
 #
-# Neuroplayer_baselines_read looks at the metadata of the current playback
-# archive and looks for a baseline power string with the name given by the
-# config(bp_name) string. It reads any such baseline powers it finds into
-# the baseline power array.
+# Neuroplayer_baselines_read looks for a baseline power string of the
+# specified name in the metadata of the current playback archive. We read
+# the baseline powers into the baseline power array, ignoring any that
+# meet or exceed the reset value. We leave unchanged the baseline powers
+# of channels for which we find no valid baseline power.
 #
 proc Neuroplayer_baselines_read {name} {
 	upvar #0 Neuroplayer_config config
@@ -6471,7 +6561,8 @@ proc Neuroplayer_baselines_read {name} {
 	if {$name == $info(no_name)} {
 		set pattern "<baseline>(\[^<\]*)</baseline>"
 	} {
-		set pattern "<baseline id=\"$name\">(\[^<\]*)</baseline>"
+		set escaped_name [string map [list . {\.}] $name]
+		set pattern "<baseline id=\"$escaped_name\">(\[^<\]*)</baseline>"
 	}
 
 	if {[regexp $pattern $metadata match baselines]} {
@@ -6489,12 +6580,19 @@ proc Neuroplayer_baselines_read {name} {
 	return ""
 }
 
-# The activity displays the frequencies used for reconstruction, which may have
-# been specified by the user, or may have been picked from a list of possible
-# frequencies in the default sample rate parameter. 
+#
+# Neuroplayer_activity opens the Activity Panel, in which we display the
+# number of samples received in the playback interval, the nominal sample
+# rate, and the reception state of each channel selected for display. The
+# nominal sample rate may have been specified by the user or determined
+# by Neuroplayer_signal from the default sample rates.
+#
 proc Neuroplayer_activity {} {
 	upvar #0 Neuroplayer_config config
 	upvar #0 Neuroplayer_info info	
+
+	# Abort if we don't have graphics.
+	if {!$info(gui)} {return ""}
 
 	set w $info(window)\.activity
 	if {[winfo exists $w]} {
@@ -6559,10 +6657,10 @@ proc Neuroplayer_activity {} {
 		}
 	}
 
-	# Determine which channels we should display, by consulting their channel 
-	# alerts. We create frames to display the channels, their sample rates
-	# and their alerts and baseline powers as we go along. We show the channel
-	# number in the color it will be plotted in the Neuroplayer and Neurotracker.
+	# Determine which channels we should display by consulting the include
+	# string and the channel states. For each selected channel, we display
+	# its identifier, its plotting color, the number of samples received,
+	# its nominal sample rate, and its reception state.
 	set count 0
 	set info(activity_selected) [list]
 	for {set id $info(min_id)} {$id <= $info(max_id)} {incr id} {
@@ -6612,6 +6710,9 @@ proc Neuroplayer_color_swap {id w e x y} {
 	upvar #0 Neuroplayer_config config
 	upvar #0 Neuroplayer_info info	
 	
+	# Abort if we don't have graphics.
+	if {!$info(gui)} {return ""}
+
 	if {$e == "Press"} {
 		if {[LWDAQ_inside_widget $w $x $y]} {
 			set index [lsearch -index 0 $config(color_table) $id]
@@ -6623,7 +6724,7 @@ proc Neuroplayer_color_swap {id w e x y} {
 				set code [expr $id + 31]
 				lappend config(color_table) "$id $code"
 			}
-			set color [lwdaq tkcolor [Neuroplayer_color $code]]
+			set color [lwdaq tkcolor $code]
 		} {
 			set color [lwdaq tkcolor [Neuroplayer_color $id]]
 		}
@@ -6635,32 +6736,20 @@ proc Neuroplayer_color_swap {id w e x y} {
 }
 
 #
-# Neuroplayer_sps_reset sets all the sample rate and sample rate alerts to
-# zero and N.
-#
-proc Neuroplayer_sps_reset {} {
-	upvar #0 Neuroplayer_config config
-	upvar #0 Neuroplayer_info info	
-
-	for {set i $info(min_id)} {$i <= $info(max_id)} {incr i} {
-		set info(csps_$i) 0
-		set info(qsps_$i) "*"
-		set info(msps_$i) "0"
-		set info(status_$i) "None"
-	}
-	return ""
-}
-
-#
-# Neuroplayer_fresh_graphs clears the graph images in memory. If you pass it a
-# "1" as a parameter, it will clear the graphs from the screen as well. It calls
-# lwdaq_graph to create an empty graph in the overlay area of the graph images,
-# and lwdaq_draw to draw the empty graph on the screen. 
+# Neuroplayer_fresh_graphs resets the signal, values, and spectrum strings
+# in preparation for processing a new interval. When graphics are available,
+# we clear the overlays of the value-time and amplitude-frequency images and
+# draw the graph grids. If clear_screen is true, we call Neuroplayer_draw_graphs
+# to display the empty graphs.
 #
 proc Neuroplayer_fresh_graphs {{clear_screen 0}} {
 	upvar #0 Neuroplayer_info info
 	upvar #0 Neuroplayer_config config
 	global LWDAQ_Info	
+
+	set info(signal) "0 0"
+	set info(values) "0"
+	set info(spectrum) "0 0"
 
 	if {![winfo exists $info(window)]} {return ""}
 	
@@ -6711,10 +6800,6 @@ proc Neuroplayer_fresh_graphs {{clear_screen 0}} {
 		Neuroplayer_draw_graphs
 	}
 	
-	set info(signal) "0 0"
-	set info(values) "0"
-	set info(spectrum) "0 0"
-	
 	LWDAQ_support
 	return ""
 }
@@ -6743,13 +6828,17 @@ proc Neuroplayer_draw_graphs {} {
 }
 
 #
-# Neuroplayer_magnified_view opens a new window with a larger, or at lease
-# separate, plot of the value-time or amplitude-frequency graph. The size of
-# the window is set by the vt_view_zoom and af_view_zoom parameters.
+# Neuroplayer_magnified_view opens a separate window in which we display
+# the value-time graph if figure is "vt" or the amplitude-frequency graph
+# if figure is "af". The magnification of the graphs is determined by
+# vt_view_zoom and af_view_zoom respectively. If the requested window
+# already exists, we raise it.
 #
 proc Neuroplayer_magnified_view {figure} {
 	upvar #0 Neuroplayer_info info
-	upvar #0 Neuroplayer_config config
+
+	# Abort if we don't have graphics.
+	if {!$info(gui)} {return ""}
 
 	if {$figure == "vt"} {
 		set w $info(vt_view)
@@ -6824,15 +6913,13 @@ proc Neuroplayer_magnified_view {figure} {
 
 
 #
-# Neuroplayer_plot_signal plots a signal in off-screen drawing area, which is
-# called vt_image. The procedure does not draw the graph on the screen. We leave
-# the drawing until all the signals have been plotted in the vt_image overlay by
-# successive calls to this procedure. For more information about lwdaw_graph,
-# see the LWDAQ Command Reference. If we don't pass a signal to the routine, it
-# uses $info(signal). The signal string must be a list of time and sample values
-# "t v ". If we don't specify a color, the routine uses the info(channel_num) as
-# the color code. If we don't specify a signal, the routine uses the
-# $info(signal).
+# Neuroplayer_plot_signal plots a signal in the overlay of vt_image by
+# calling lwdaq_graph. We leave the display of the graph on the screen
+# until we have plotted all the signals. The signal is a list of timestamp
+# and sample value pairs. If we don't specify a signal, we use info(signal).
+# If we don't specify a color, we call Neuroplayer_color to obtain the
+# plotting color of the current channel. For more information about
+# lwdaq_graph, see the LWDAQ Command Reference.
 #
 proc Neuroplayer_plot_signal {{color ""} {signal ""}} {
 	upvar #0 Neuroplayer_info info
@@ -6925,13 +7012,15 @@ proc Neuroplayer_plot_values {{color ""} {values ""}} {
 
 
 #
-# Neuroplayer_plot_spectrum plots a spectrum in the af_image overlay, but does
-# not display the plot on the screen. The actual display will take place later,
-# for all channels at once, to save time. If you don't pass a spectrum to the
-# routine, it will plot $info(spectrum). Each spectrum point must be in the
-# format "f a ", where f is frequency in Hertz and a is amplitude in ADC counts.
-# If we don't specify a color for the plot, the routine uses the channel number.
-# If we don't specify a spectrum, it uses $info(spectrum).
+# Neuroplayer_plot_spectrum plots a spectrum in the overlay of af_image.
+# We leave the display of the graph on the screen until we have plotted
+# all the spectra. The spectrum must be in the format returned by
+# Neuroplayer_spectrum. We obtain the amplitude of each component from
+# the first number in each pair and calculate its frequency by starting
+# at zero and adding info(f_step) for each successive pair. If we don't
+# specify a spectrum, we use info(spectrum). If we don't specify a color,
+# we call Neuroplayer_color to obtain the plotting color of the current
+# channel.
 #
 proc Neuroplayer_plot_spectrum {{color ""} {spectrum ""}} {
 	upvar #0 Neuroplayer_info info
@@ -6946,7 +7035,7 @@ proc Neuroplayer_plot_spectrum {{color ""} {spectrum ""}} {
 	if {$color == ""} {set color [Neuroplayer_color $info(channel_num)]}
 	if {$spectrum == ""} {set spectrum $info(spectrum)}
 
-	# Check the range paramters for errors.
+	# Check the range parameters for errors.
 	foreach a {a_min a_max f_min f_max} {
 		if {![string is double -strict $config($a)]} {
 			set result "ERROR: Invalid value, \"$config($a)\" for $a."
@@ -7011,22 +7100,19 @@ proc Neuroplayer_plot_spectrum {{color ""} {spectrum ""}} {
 }
 
 #
-# Neuroplayer_play manages the play-back and processing of signals from archive
-# files. We start by checking the block of messages in the buffer_image. We read
-# messages out of the play-back archive until it has enough clock messages to
-# span play_interval seconds. Sometimes, the block of messages we read will be
-# many times larger than necessary. We extract from the buffer_image exactly the
-# correct number of messages to span the play_interval and put these in the
-# data_image. We go through the channels string and make a list of channels we
-# want to process. For each of these channels, in the order they appear in the
-# channels string, we apply extraction, reconstruction, transformation, and
-# processing to the data image. If requested by the user, we read a
-# processor_file off disk and apply it in turn to the signal and spectrum we
-# obtained for each channel. We store the results of processing to disk in a
-# text file and print them to the text window also. If we don't specify a
-# command, the Neuroplayer continues with the action indicated by its control
-# variable. But we can specify any of the following commands: Play, Step,
-# Repeat, Back, Pick, PickDir, First, Last, and Reload.
+# Neuroplayer_play manages the playback and processing of signals from
+# archive files. We read messages from the playback archive into buffer_image
+# until we have enough clock messages to span the playback interval. We
+# transfer the messages belonging to this interval to data_image and retain
+# the remaining messages in buffer_image for subsequent intervals. We
+# determine which channels are active and select those we want to process
+# with the channel_selector string. For each selected channel we extract or
+# reconstruct the signal, calculate its spectrum if required, and perform
+# any processing, plotting, tracking, and exporting requested by the user.
+# We can print the results of processing and save them to a characteristics
+# file. If we don't specify a command, we continue with the action indicated
+# by info(play_control). The available commands are Play, Step, Stop, Repeat,
+# Back, Pick, PickDir, First, Last, and Reload.
 #
 proc Neuroplayer_play {{command ""}} {
 	upvar #0 Neuroplayer_info info
@@ -7118,9 +7204,10 @@ proc Neuroplayer_play {{command ""}} {
 		set info(play_control) "First"
 	}
 	
-	# If Reload, we clear the saved play file name and change the play control to 
-	# Repeat. We update the clock times and set the export start time to the start
-	# time of the current archive.
+	# If Reload, we clear the saved play file name so that we will read
+	# the archive metadata again. We reset the play time to zero, clear
+	# the graphs, and change the play control to Repeat so that we will
+	# process the first interval of the archive.
 	if {$info(play_control) == "Reload"} {
 		set info(play_file_saved) "none"
 		set config(play_time) 0.0
@@ -7130,9 +7217,10 @@ proc Neuroplayer_play {{command ""}} {
 		set info(play_control) "Repeat"
 	}
 
-	# If First or Last we find the first or last NDF file in the playback
-	# directory tree. We set the play time to zero and refresh the value and
-	# amplitude plots.
+	# If First or Last, we find the first or last NDF file in the
+	# playback directory tree. If First, we set the play time to zero
+	# and return after opening the archive. If Last, we set the play
+	# time to the start of the final interval in the archive.
 	if {($info(play_control) == "First") || ($info(play_control) == "Last")} {
 		set play_list [LWDAQ_find_files $config(play_dir) *.ndf]
 		set play_list [LWDAQ_sort_files $play_list]
@@ -7240,11 +7328,8 @@ proc Neuroplayer_play {{command ""}} {
 		set info(standing_values) ""
 	}
 
-	# We update the player's file end-time when the play file has been
-	# modified. But we pass the end-time routine the current play time
-	# and play index as a starting point, so the routine will not have
-	# to start from the beginning of a file that is being recorded to
-	# disk while we play it back.
+	# If the archive has changed, update its end time. This also lets
+	# playback follow an archive that is still being written.
 	if {$info(play_file_saved_mtime) != [file mtime $config(play_file)]} {
 		set info(play_file_saved_mtime) [file mtime $config(play_file)]
 		set info(play_end_time) \
@@ -7258,8 +7343,9 @@ proc Neuroplayer_play {{command ""}} {
 		return ""
 	}
 	
-	# If Back, we are going to jump to the start of the previous interval, even
-	# if that interval is in an earlier file.
+	# If Back, we move back one interval from the start of the current
+	# interval. If we move before the start of this archive, we try to
+	# find an earlier archive in the playback directory tree.
 	if {$info(play_control) == "Back"} {
 		# Set the play time back by two intervals.
 		set config(play_time) [Neuroplayer_play_time_format \
@@ -7301,7 +7387,8 @@ proc Neuroplayer_play {{command ""}} {
 		return ""
 	}
 	
-	# If Repeat we re-display the previous interval.
+	# If Repeat, we move back one interval from the start of the next
+	# interval, which is the start of the interval most recently processed.
 	if {$info(play_control) == "Repeat"} {
 		set config(play_time) [Neuroplayer_play_time_format \
 			[expr $config(play_time) - $info(play_interval_copy)]]
@@ -7379,8 +7466,7 @@ proc Neuroplayer_play {{command ""}} {
 		if {$config(bp_autoread)} {Neuroplayer_baselines_read $config(bp_name)}
 	}
 	
-	# Point the lwdaq library routine's error reporting to the Neuroplayer text 
-	# window, which helps us with debugging.
+	# Direct LWDAQ library error messages to the Neuroplayer text window.
 	lwdaq_config -text_name $info(text)
 	
 	# Check the data we already have in the buffer image, and set our counters
@@ -7479,10 +7565,10 @@ proc Neuroplayer_play {{command ""}} {
 			return ""
 		}
 		
-		# We obtain a list of all ndf files in the playback directory tree and
-		# sort them in alphabetical order. We try to find the current file in
-		# this list, and a file after it. If we find a later file, we will use
-		# it for playback. Otherwise we will wait until such a file appears.
+		# We find the current file in the sorted list of NDF files and switch to
+		# the next file if one is available. If there is no later file, we post
+		# Neuroplayer_play again and wait for more data or a new archive to
+		# appear.
 		set fl [LWDAQ_find_files $config(play_dir) "*.ndf"]
 		set fl [LWDAQ_sort_files $fl]
 		set i [lsearch $fl $config(play_file)]
@@ -7543,10 +7629,9 @@ proc Neuroplayer_play {{command ""}} {
 		}
 	}
 	
-	# By this point, the number of clocks in the buffer should be at least equal
-	# to the number required by the interval. If not, something has gone wrong
-	# that we did not anticipate. We issue a warning and hope that the
-	# Neuroplayer can keep going without crashing.
+	# We expect the buffer to contain at least the number of clocks required for
+	# this interval. If it does not, we issue a warning and continue processing
+	# the available data.
 	if {$num_clocks < $play_num_clocks} {
 		Neuroplayer_print "WARNING: Internal error, num_clocks < play_num_clocks."
 	}
@@ -7612,12 +7697,9 @@ proc Neuroplayer_play {{command ""}} {
 	set first_clock [lindex $indices 1]
 	set last_clock [lindex $indices 4]
 
-	# The first problem we look for is a jump in the clock value between the
-	# end of the previous interval and the start of this interval. This jump
-	# does not take place within our new interval, but is a mismatch between
-	# two neighboring intervals. If we encounter such a jump, we issue a 
-	# warning. In either case, we set a initial skip variable to indicate the
-	# extent of the initial skip, if any.
+	# We check for a gap or discontinuity between the end of the previous
+	# interval and the start of this one. If we find one, we issue a warning and
+	# calculate the duration of the initial skip.
 	if {([expr $first_clock - $info(play_previous_clock)] != 1) \
 			&& (($info(play_previous_clock) != $info(max_sample)) \
 					|| ($first_clock != 0)) \
@@ -7634,9 +7716,10 @@ proc Neuroplayer_play {{command ""}} {
 		set initial_skip 0.0
 	}
 
-	# We determine the time span of this interval, as indicated by the clock
-	# messages it contains. We trust that the interval contains at least the
-	# required number of clocks, so it must span at least the play interval.
+	# We determine the time span represented by the clock messages in this
+	# interval. If clock errors occurred, we calculate the span from the first
+	# and last clock values and extend it to at least the selected playback
+	# interval.
 	set display_span $info(play_interval_copy)
 	if {$num_errors > 0} {
 		set display_span [expr 1.0 * \
@@ -7783,7 +7866,7 @@ proc Neuroplayer_play {{command ""}} {
 			}
 		}
 	}
-	if {[winfo exists $info(window)\.calibration]} {
+	if {[winfo exists $info(window)\.baselines]} {
 		foreach id $info(calibration_selected) {
 			if {[set info(status_$id)] != "None"} {
 				if {[lsearch $info(active_channels) "$id\:*"] < 0} {
@@ -7918,12 +8001,9 @@ proc Neuroplayer_play {{command ""}} {
 		LWDAQ_support
 	}
 	
-	# We check the processing result for errors, report to the screen, and write
-	# to characteristics file. We also hand control over to the Event
-	# Classifier, if it's running. All the Event Classifier needs to plot and
-	# classify the most recent interval is the results of processing, which
-	# will, we assume, contain the metrics the Event Classifier is expecting to
-	# receive.
+	# We check the processing result for errors, report it, and write it
+	# to the characteristics file if requested. If the Event Classifier
+	# window is open, we pass it the result for classification.
 	if {$result != ""} {
 		if {![LWDAQ_is_error_result $result]} {
 			set result "[file tail $config(play_file)] $info(play_time_copy) $result"
@@ -7992,8 +8072,8 @@ proc Neuroplayer_play {{command ""}} {
 	# interval we just played. 
 	set config(play_index) [expr $config(play_index) + $end_index]
 	
-	# The new play time will be the the old play time plus the interval length,
-	# regardless of whaterver errors we may have encountered in the data.
+		# The new play time is the start time of the interval just processed
+		# plus its length, regardless of any errors in the data.
 	set config(play_time) [Neuroplayer_play_time_format \
 		[expr $info(play_time_copy) + $info(play_interval_copy)]]
 	set info(play_time_saved) $config(play_time)
@@ -8065,9 +8145,9 @@ proc Neuroplayer_jump {{event ""} {verbose 1}} {
 		LWDAQ_queue_clear "Neuroplayer_jump*"
 	}	
 
-	# If the event is the Stop keyword, we make sure the list file
-	# background is gray and we return. Otherwise, we set the background
-	# to orange and allow the window manager to draw the new color.
+		# If the event is Stop, we restore the Play control label background
+		# to white and return. Otherwise, we set it to orange while the jump
+		# is in progress.
 	if {($event == "Stop") } {
 		LWDAQ_set_bg $info(play_control_label) white	
 		return ""
@@ -8105,7 +8185,8 @@ proc Neuroplayer_jump {{event ""} {verbose 1}} {
 			return $error_message
 		}
 
-		# We compose an event out of the new NDF file name and time zero.
+			# We compose an event for the new NDF file, with a play time
+			# of zero, no channel selection, and the navigation keyword.
 		set event "[file tail $file_name] 0.0 ? $event"
 		Neuroplayer_print "Playback switching to $file_name."
 	}
@@ -8225,17 +8306,24 @@ proc Neuroplayer_jump {{event ""} {verbose 1}} {
 			LWDAQ_set_bg $info(play_control_label) white	
 			return $error_message
 		}
-		if {[catch {LWDAQ_ndf_data_check $pf} error_message]} {
+		# Read the payload length from the archive to which we are jumping
+		# so we can determine its duration.
+		if {[catch {
+			LWDAQ_ndf_data_check $pf
+			set metadata [LWDAQ_ndf_string_read $pf]
+			set payload [LWDAQ_xml_get_list $metadata "payload"]
+			if {![string is integer -strict $payload]} {set payload 0}
+			set alen [Neuroplayer_end_time $pf $payload]
+		} error_message]} {
 			set error_message "ERROR: Checking archive, $error_message."
 			Neuroplayer_print $error_message
 			LWDAQ_set_bg $info(play_control_label) white		
 			return $error_message
 		}
 
-		# We have an archive starting before our target time. Now we check
-		# to see if the archive extends as far as our target time.
-		set alen [Neuroplayer_end_time $pf $info(player_payload)]
-		if {$alen + $atime < $datetime + $offset + $info(play_interval_copy)} {
+		# Check that the archive contains the entire interval we are about
+		# to play. We use the interval length now selected by the user.
+		if {$alen + $atime < $datetime + $offset + $config(play_interval)} {
 			set error_message "ERROR: Cannot find\
 				\"[Neuroplayer_clock_convert $datetime]\"\
 				in $config(play_dir)."
@@ -8292,8 +8380,7 @@ proc Neuroplayer_jump {{event ""} {verbose 1}} {
 	# We execute the jump in the command routine.
 	Neuroplayer_command "Step"
 	
-	# If we are playing through and archive, post another jump to the queue.
-	# Otherwise, make sure the file name background is gray.
+	# If we are playing through the event list, post another jump.
 	if {$repeat} {
 		LWDAQ_post [list Neuroplayer_jump "Play"]
 	}
@@ -8510,12 +8597,11 @@ proc Neuroplayer_video_watchdog {} {
 
 #
 # Neuroplayer_video_seek looks for a video file whose correct time span contains
-# a particular datetime expressed as in UNIX seconds, and accepting fractional
+# a particular datetime expressed in UNIX seconds, including fractional
 # seconds. The "correct time span" is the time between a video's start time and
-# the start of the next video in the video directory. The "correct length",
-# clen, is the time between its own start and that of the next file. If there is
-# no next file, the correct length defaults to the "video length", vlen, which
-# is the number of frames the video contains divided by its framerate. The
+# the timestamp of the next video file in the video directory. The "correct
+# length", clen, is this time span. If there is no next file, the correct length
+# defaults to the video's duration rounded down to the nearest whole second. The
 # datetime must be greater than or equal to the start of the correct time span,
 # and less than the end of the correct time span. The routine calculates the
 # "seek time", vseek, which is the time from the start of the correct time span
@@ -8531,8 +8617,7 @@ proc Neuroplayer_video_seek {datetime} {
 	upvar #0 Neuroplayer_config config
 	upvar #0 Neuroplayer_info info
 	
-	# Check to see if ffmpeg is available. If not, we suggest
-	# downloading the Videoarchiver package and go to idle state.
+	# Return an empty result if ffmpeg is not available.
 	if {![file exists $info(ffmpeg)]} {
 		return "none 0 0 0 0 0 0"
 	}
@@ -8647,12 +8732,8 @@ proc Neuroplayer_video_play {datetime length} {
 	set counter 0
 	
 	while {$missing > 0} {
-		# Seek the interval in the video directory and extract the file name,
-		# seek time, length of the video existing in the file and the correct
-		# length of the file, which is the length of video that fills the time
-		# between the start of this file and the next file in the recording
-		# directory. If there is no next file, the correct length will be equal
-		# to the video length.
+		# Find the video file containing vpos and obtain the seek time,
+		# video duration, and correct time span for that file.
 		set result [Neuroplayer_video_seek $vpos]
 		set vf [lindex $result 0]
 		scan [lrange $result 1 end] %f%f%f%d%d%f start_s vlen clen width height framerate
@@ -8666,9 +8747,8 @@ proc Neuroplayer_video_play {datetime length} {
 			return ""
 		}
 		
-		# We begin by assuming that the correct length of the video file is equal
-		# to its video length. If all the missing video is contained within the
-		# correct time span of the video, we are done. 
+		# If the remaining interval fits within this video's correct time span,
+		# set the end time and finish composing the video.
 		if {$start_s + $missing <= $clen} {
 			set end_s [format %.2f [expr $start_s + $missing]]
 			set missing "0.00"
@@ -8775,10 +8855,9 @@ proc Neuroplayer_video_play {datetime length} {
 			start_s=$start_s, end_s=$end_s, vlen=$vlen, clen=$clen\." verbose
 	}
 	
-	# Read out all pending messages from the Videoplayer. If we see an error message,
-	# abort playback. All other messages are obsolete status reports left over from
-	# the previous interval, which we must clear away before the watchdog starts
-	# communicating with the Videoplayer.
+	# Read pending messages from the Videoplayer. If we see an error, abort
+	# playback. Discard other messages so the watchdog can handle subsequent
+	# status reports.
 	while {[gets $info(video_channel) message] > 0} {
 		if {[LWDAQ_is_error_result $message]} {
 			Neuroplayer_print "$message"

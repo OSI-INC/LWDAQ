@@ -1003,366 +1003,499 @@ proc Telemaster_refresh_list {{fn ""}} {
 	return ""
 }
 
-# A3054 configuration pane for Telemaster. Source before opening configurator.
+#
+# Telemaster_cpdefaults defines the default values for a configuration of an 
+# A3054 IPT. Execute this procedure before opening theconfigurator.
+#
 proc Telemaster_cpdefaults {} {
-    upvar #0 Telemaster_config p
-    if {[info exists p(cp_initialized)]} {return}
-    set p(cp_initialized) 1
-    set p(cp_coupling) DC
-    set p(cp_base) 16
-    set p(cp_impedance) Off
-    set p(cp_imp_initial) 0
-    set p(cp_temperature_channel) 8
-    set p(cp_temperature_rate) Off
-    set p(cp_temperature_measure) 8
-    set p(cp_nvm_channel) 2
-    set p(cp_nvm_rate) Off
-    set p(cp_nvm_address) 0
-    foreach {i channel} {1 1 2 2 3 3 4 4} {
-        set p(cp_x${i}_channel) $channel
-        set p(cp_x${i}_rate) 64
-    }
-    set p(cp_x4_single) 0
-    set p(cp_acc_x_channel) 5
-    set p(cp_acc_y_channel) 6
-    set p(cp_acc_z_channel) 7
-    set p(cp_acc_rate) Off
-    set p(cp_acc_mode) Sleep
-    set p(cp_acc_range) {2 g}
-    set p(cp_acc_odr) 800
-    set p(cp_acc_osr) 0
-    set p(cp_acc_filter) {0.45 ODR}
-    set p(cp_acc_source) {Filter One}
-    set p(cp_summary) {No data generated yet.}
+	upvar #0 Telemaster_config config
+	upvar #0 Telemaster_info info
+	
+	if {[info exists config(cp_initialized)]} {return}
+	set config(cp_initialized) 1
+	set config(cp_coupling) DC
+	set config(cp_base) 16
+	set config(cp_impedance) Off
+	set config(cp_imp_initial) 0
+	set config(cp_temperature_channel) 8
+	set config(cp_temperature_rate) Off
+	set config(cp_temperature_measure) 8
+	set config(cp_nvm_channel) 2
+	set config(cp_nvm_rate) Off
+	set config(cp_nvm_address) 0
+	foreach {i channel} {1 1 2 2 3 3 4 4} {
+		set config(cp_x${i}_channel) $channel
+		set config(cp_x${i}_rate) 64
+	}
+	set config(cp_x4_single) 0
+	set config(cp_acc_x_channel) 5
+	set config(cp_acc_y_channel) 6
+	set config(cp_acc_z_channel) 7
+	set config(cp_acc_rate) Off
+	set config(cp_acc_mode) Sleep
+	set config(cp_acc_range) {2 g}
+	set config(cp_acc_odr) 800
+	set config(cp_acc_osr) 0
+	set config(cp_acc_filter) {0.45 ODR}
+	set config(cp_acc_source) {Filter One}
 }
 
-# Add a menu button using Tk's native menu widget.
+#
+# Telemaster_cpmenu uses Tk's native menu widget to create a menu button in 
+# a parent window.
+#
 proc Telemaster_cpmenu {parent name label variable choices} {
-    set f [frame $parent.$name]
-    label $f.l -text $label -width 20 -anchor w
-    menubutton $f.m -textvariable $variable -relief raised -width 13 \
-        -indicatoron 1 -anchor w
-    menu $f.m.menu -tearoff 0
-    $f.m configure -menu $f.m.menu
-    foreach value $choices {
-        $f.m.menu add radiobutton -label $value -variable $variable -value $value
-    }
-    pack $f.l -side left
-    pack $f.m -side left
-    pack $f -side top -anchor w -pady 1
-    return $f
+	upvar #0 Telemaster_config config
+	upvar #0 Telemaster_info info
+
+	set f [frame $parent.$name]
+	label $f.l -text $label -width 20 -anchor w
+	menubutton $f.m -textvariable $variable -relief raised -width 13 \
+		-indicatoron 1 -anchor w
+	menu $f.m.menu -tearoff 0
+	$f.m configure -menu $f.m.menu
+	foreach value $choices {
+		$f.m.menu add radiobutton -label $value -variable $variable -value $value
+	}
+	pack $f.l -side left
+	pack $f.m -side left
+	pack $f -side top -anchor w -pady 1
+	return $f
 }
 
+#
+# Telemaster_cpentry creates an entry box in a parent widget.
+#
 proc Telemaster_cpentry {parent name label variable {width 9}} {
-    set f [frame $parent.$name]
-    label $f.l -text $label -width 20 -anchor w
-    entry $f.e -textvariable $variable -width $width
-    pack $f.l $f.e -side left
-    pack $f -side top -anchor w -pady 1
-    return $f
+ 	upvar #0 Telemaster_config config
+	upvar #0 Telemaster_info info
+
+	set f [frame $parent.$name]
+	label $f.l -text $label -width 20 -anchor w
+	entry $f.e -textvariable $variable -width $width
+	pack $f.l $f.e -side left
+	pack $f -side top -anchor w -pady 1
+	return $f
 }
 
+#
+# Telemaster_configpane creates the configuration editing panel that goes in the
+# larger configurator panel.
+#
 proc Telemaster_configpane {f} {
-    upvar #0 Telemaster_config config
-    upvar #0 Telemaster_info info
-    Telemaster_cpdefaults
-    foreach w [winfo children $f] {destroy $w}
-    set left [frame $f.left]
-    set right [frame $f.right]
-    pack $left $right -side left -anchor n -padx 5
-    set a [labelframe $left.analog -text {Analog inputs}]
-    pack $a -fill x
-    Telemaster_cpmenu $a coupling {X1-X3 coupling} Telemaster_config(cp_coupling) {AC DC}
-    set t [frame $a.table]
-    pack $t -fill x
-    foreach {c title} {0 Input 1 Channel 2 SPS} {
-        grid [label $t.h$c -text $title] -row 0 -column $c
-    }
-    foreach i {1 2 3 4} {
-        grid [label $t.l$i -text X$i] -row $i -column 0
-        grid [entry $t.e$i -width 6 -textvariable Telemaster_config(cp_x${i}_channel)] -row $i -column 1
-        set m [menubutton $t.m$i -width 7 -relief raised -indicatoron 1 -textvariable Telemaster_config(cp_x${i}_rate)]
-        menu $m.menu -tearoff 0
-        $m configure -menu $m.menu
-        foreach v {Off 64 128 256 512 1024} {
-            $m.menu add radiobutton -label $v -value $v -variable Telemaster_config(cp_x${i}_rate)
-        }
-        grid $m -row $i -column 2
-    }
-    pack [checkbutton $a.single -text {X4 single sample} -variable Telemaster_config(cp_x4_single)] -anchor w
-    set a [labelframe $left.imp -text {Impedance measurement}]
-    pack $a -fill x
-    Telemaster_cpmenu $a period {Interval (s)} Telemaster_config(cp_impedance) {Off 1024 2048 4096 8192 16384 32768 65536 131072}
-    pack [checkbutton $a.initial -text {Initial measurement} -variable Telemaster_config(cp_imp_initial)] -anchor w
-    set a [labelframe $left.extra -text {Temperature and NVM}]
-    pack $a -fill x
-    Telemaster_cpentry $a tc {Temperature channel} Telemaster_config(cp_temperature_channel)
-    Telemaster_cpmenu $a tr {Temperature SPS} Telemaster_config(cp_temperature_rate) {Off 32}
-    Telemaster_cpentry $a tm {Measure x 250 ms} Telemaster_config(cp_temperature_measure)
-    Telemaster_cpentry $a nc {NVM channel} Telemaster_config(cp_nvm_channel)
-    Telemaster_cpmenu $a nr {NVM SPS} Telemaster_config(cp_nvm_rate) {Off 1024}
-    Telemaster_cpentry $a na {NVM start address} Telemaster_config(cp_nvm_address)
-    set a [labelframe $right.acc -text {BMA400 accelerometer}]
-    pack $a -fill x
-    Telemaster_cpmenu $a mode {Power mode} \
-        Telemaster_config(cp_acc_mode) {{Sleep} {Low Power} {Normal}}
-    Telemaster_cpmenu $a range {Dynamic range} \
-        Telemaster_config(cp_acc_range) {{2 g} {4 g} {8 g} {16 g}}
-    Telemaster_cpmenu $a rate {Transmit rate (SPS)} \
-        Telemaster_config(cp_acc_rate) {Off 32 64 128 256 512}
-    Telemaster_cpmenu $a odr {Normal-mode ODR (Hz)} \
-        Telemaster_config(cp_acc_odr) {12.5 25 50 100 200 400 800}
-    Telemaster_cpmenu $a osr {Oversampling (0-3)} \
-        Telemaster_config(cp_acc_osr) {0 1 2 3}
-    Telemaster_cpmenu $a filter {Filter 1 corner} \
-        Telemaster_config(cp_acc_filter) {{0.45 ODR} {0.24 ODR}}
-    Telemaster_cpmenu $a source {Output data source} \
-        Telemaster_config(cp_acc_source) \
-        {{Filter One} {100 Hz} {100 Hz + 1 Hz}}
-    foreach axis {x y z} {
-        Telemaster_cpentry $a $axis \
-            "[string toupper $axis] channel (0=off)" \
-            Telemaster_config(cp_acc_${axis}_channel)
-    }
-
-    set a [frame $right.actions]
-    pack $a -fill x
-    pack [button $a.load -text Load -command [list Telemaster_cpaction load $f]] -side left
-    pack [button $a.compile -text Compile -command [list Telemaster_cpaction compile $f]] -side left
-    pack [label $right.status -textvariable Telemaster_config(cp_summary) -wraplength 300 -justify left] -fill x
-    return ""
+	upvar #0 Telemaster_config config
+	upvar #0 Telemaster_info info
+	
+	Telemaster_cpdefaults
+	foreach w [winfo children $f] {destroy $w}
+	set left [frame $f.left]
+	set right [frame $f.right]
+	pack $left $right -side left -anchor n -padx 5
+	set a [labelframe $left.analog -text {Analog inputs}]
+	pack $a -fill x
+	Telemaster_cpmenu $a coupling {X1-X3 coupling} \
+		Telemaster_config(cp_coupling) {AC DC}
+	set t [frame $a.table]
+	pack $t -fill x
+	foreach {c title} {0 Input 1 Channel 2 SPS} {
+		grid [label $t.h$c -text $title] -row 0 -column $c
+	}
+	foreach i {1 2 3 4} {
+		grid [label $t.l$i -text X$i] -row $i -column 0
+		grid [entry $t.e$i -width 6 -textvariable \
+			Telemaster_config(cp_x${i}_channel)] \
+			-row $i -column 1
+		set m [menubutton $t.m$i -width 7 -relief raised -indicatoron 1 \
+			-textvariable Telemaster_config(cp_x${i}_rate)]
+		menu $m.menu -tearoff 0
+		$m configure -menu $m.menu
+		foreach v {Off 64 128 256 512 1024} {
+			$m.menu add radiobutton -label $v -value $v \
+				-variable Telemaster_config(cp_x${i}_rate)
+		}
+		grid $m -row $i -column 2
+	}
+	pack [checkbutton $a.single -text {X4 single sample} \
+		-variable Telemaster_config(cp_x4_single)] -anchor w
+	set a [labelframe $left.imp -text {Impedance measurement}]
+	pack $a -fill x
+	Telemaster_cpmenu $a period {Interval (s)} Telemaster_config(cp_impedance) \
+		{Off 1024 2048 4096 8192 16384 32768 65536 131072}
+	pack [checkbutton $a.initial -text {Initial measurement} \
+		-variable Telemaster_config(cp_imp_initial)] -anchor w
+	set a [labelframe $left.temperature -text {Temperature}]
+	pack $a -fill x
+	Telemaster_cpentry $a tc {Temperature channel} \
+		Telemaster_config(cp_temperature_channel)
+	Telemaster_cpmenu $a tr {Temperature SPS} \
+		Telemaster_config(cp_temperature_rate) {Off 32}
+	Telemaster_cpentry $a tm {Measure x 250 ms} \
+		Telemaster_config(cp_temperature_measure)
+	set a [labelframe $right.acc -text {BMA400 accelerometer}]
+	pack $a -fill x
+	Telemaster_cpmenu $a mode {Power mode} \
+		Telemaster_config(cp_acc_mode) {{Sleep} {Low Power} {Normal}}
+	Telemaster_cpmenu $a range {Dynamic range} \
+		Telemaster_config(cp_acc_range) {{2 g} {4 g} {8 g} {16 g}}
+	Telemaster_cpmenu $a rate {Transmit rate (SPS)} \
+		Telemaster_config(cp_acc_rate) {Off 32 64 128 256 512}
+	Telemaster_cpmenu $a odr {Normal-mode ODR (Hz)} \
+		Telemaster_config(cp_acc_odr) {12.5 25 50 100 200 400 800}
+	Telemaster_cpmenu $a osr {Oversampling (0-3)} \
+		Telemaster_config(cp_acc_osr) {0 1 2 3}
+	Telemaster_cpmenu $a filter {Filter 1 corner} \
+		Telemaster_config(cp_acc_filter) {{0.45 ODR} {0.24 ODR}}
+	Telemaster_cpmenu $a source {Output data source} \
+		Telemaster_config(cp_acc_source) \
+		{{Filter One} {100 Hz} {100 Hz + 1 Hz}}
+	foreach axis {x y z} {
+		Telemaster_cpentry $a $axis \
+			"[string toupper $axis] channel (0=off)" \
+			Telemaster_config(cp_acc_${axis}_channel)
+	}
+	set a [labelframe $right.nvm -text {NVM}]
+	pack $a -fill x
+	Telemaster_cpentry $a nc {NVM channel} \
+		Telemaster_config(cp_nvm_channel)
+	Telemaster_cpmenu $a nr {NVM SPS} \
+		Telemaster_config(cp_nvm_rate) {Off 1024}
+	Telemaster_cpentry $a na {NVM start address} \
+		Telemaster_config(cp_nvm_address)
+		
+	return ""
 }
+
+#
+# Telemaster_cpbyte checks that argument "s" is a decimal, unsigned value in the
+# specified range, which is byte by default.
+#
 proc Telemaster_cpbyte {s label {lo 0} {hi 255}} {
-    if {![regexp {^[0-9]+$} $s]} {error "$label must be decimal digits"}
-    scan $s %d v
-    if {$v < $lo || $v > $hi} {error "$label must be $lo to $hi"}
-    return $v
+	upvar #0 Telemaster_config config
+	upvar #0 Telemaster_info info
+	
+	if {![regexp {^[0-9]+$} $s]} {
+		error "$label must be decimal digits"
+	}
+	scan $s %d v
+	if {$v < $lo || $v > $hi} {
+		error "$label must be $lo to $hi"
+	}
+	return $v
 }
 
+#
+# Telemaster_cphex checks that a string is hexadecimal.
+#
 proc Telemaster_cphex {s label digits} {
-    set s [string toupper [string trim $s]]
-    regsub {^0X} $s {} s
-    if {[string length $s] != $digits || ![regexp {^[0-9A-F]+$} $s]} {
-        error "$label must be $digits hexadecimal digits"
-    }
-    scan $s %x v
-    return $v
+	upvar #0 Telemaster_config config
+	upvar #0 Telemaster_info info
+	
+	set s [string toupper [string trim $s]]
+	regsub {^0X} $s {} s
+	if {[string length $s] != $digits || ![regexp {^[0-9A-F]+$} $s]} {
+		error "$label must be $digits hexadecimal digits"
+	}
+	scan $s %x v
+	return $v
 }
 
-# Read a numeric address (decimal or 0x-prefixed hex).
+#
+# Telemaster_cpaddress checks that a string is a numeric address. The address
+# can be decimal or 0x-prefixed hex.
+#
 proc Telemaster_cpaddress {s label} {
-    if {[regexp -nocase {^0x([0-9a-f]+)$} $s -> digits]} {
-        scan $digits %x v
-    } elseif {[regexp {^[0-9]+$} $s]} {
-        scan $s %d v
-    } else {error "$label must be decimal or 0x-prefixed hex"}
-    if {$v < 0 || $v > 65535} {error "$label must be 0 to 65535"}
-    return $v
+	upvar #0 Telemaster_config config
+	upvar #0 Telemaster_info info
+	
+	if {[regexp -nocase {^0x([0-9a-f]+)$} $s -> digits]} {
+		scan $digits %x v
+	} elseif {[regexp {^[0-9]+$} $s]} {
+		scan $s %d v
+	} else {error "$label must be decimal or 0x-prefixed hex"}
+	if {$v < 0 || $v > 65535} {error "$label must be 0 to 65535"}
+	return $v
 }
 
+#
+# Telemaster_cprate checks to see if a telemetry transmission rate is valid.
+#
 proc Telemaster_cprate {s} {
-    if {$s eq "Off"} {return 0}
-    if {$s ni {32 64 128 256 512 1024}} {error "Invalid transmit rate: $s"}
-    return $s
+ 	upvar #0 Telemaster_config config
+	upvar #0 Telemaster_info info
+	
+   if {$s eq "Off"} {return 0}
+	if {$s ni {32 64 128 256 512 1024}} {
+		error "Invalid transmit rate: $s"
+	}
+	return $s
 }
 
-# Each enabled stream must be an integral submultiple of 1024 SPS.
-# Base period is 1024 / maximum enabled rate. Channel period is
-# maximum rate / channel rate. Zero disables a channel.
+#
+# Telemaster_cpperiod checks that a transmit sample rate is an integral
+# submultiple of 1024 SPS. Base period is 1024 / maximum enabled rate. Channel
+# period is maximum rate / channel rate. Zero disables a channel.
+#
 proc Telemaster_cpperiod {rate maxrate} {
-    if {$rate == 0} {return 0}
-    return [expr {$maxrate / $rate}]
+	upvar #0 Telemaster_config config
+	upvar #0 Telemaster_info info
+	
+	if {$rate == 0} {return 0}
+	return [expr {$maxrate / $rate}]
 }
 
+#
+# Telemaster_cpconfiguration combines the configuration values in the cp_*
+# parameters into a string of lines with byte values followed by
+# semicolon-delimited comments. This string is ready for the upload command.
+#
 proc Telemaster_cpconfiguration {} {
-    upvar #0 Telemaster_config p
-    set b [lrepeat 64 0]
-    lset b 0 0x56
-    lset b 1 0x78
-    lset b 9 1
-    lset b 11 [expr {$p(cp_coupling) eq "DC" ? 1 : 0}]
-    set rates {}
-    foreach i {1 2 3 4} {
-        set rate($i) [Telemaster_cprate $p(cp_x${i}_rate)]
-        if {$rate($i) > 0} {lappend rates $rate($i)}
-        set ch($i) [Telemaster_cpbyte $p(cp_x${i}_channel) "X$i channel"]
-        if {$rate($i) == 0} {
-            # A shift of seven disables acquisition.
-            set shift 7
-        } elseif {$i == 4 && $p(cp_x4_single)} {
-            # Set X4SS and shift the single sample left four places.
-            set shift [expr {4 | 0x08}]
-        } else {
-            set shift 0
-            for {set r $rate($i)} {$r > 64} {set r [expr {$r/2}]} {incr shift}
-        }
-        lset b [expr {11+$i}] $shift
-    }
-    set accrate [Telemaster_cprate $p(cp_acc_rate)]
-    set axischannels {}
-    foreach axis {x y z} {
-        lappend axischannels [Telemaster_cpbyte \
-            $p(cp_acc_${axis}_channel) "Accelerometer $axis channel"]
-    }
-    if {$accrate > 0 && [llength [lsearch -all -not -exact $axischannels 0]] > 0} {
-        lappend rates $accrate
-    }
-    set trate [Telemaster_cprate $p(cp_temperature_rate)]
-    set nrate [Telemaster_cprate $p(cp_nvm_rate)]
-    set tc [Telemaster_cpbyte $p(cp_temperature_channel) {Temperature channel}]
-    set nc [Telemaster_cpbyte $p(cp_nvm_channel) {NVM channel}]
-    if {$trate > 0} {lappend rates $trate}
-    if {$nrate > 0} {lappend rates $nrate}
-    if {[llength $rates] == 0} {set rates {32}}
-    set maxrate [tcl::mathfunc::max {*}$rates]
-    set base [expr {1024 / $maxrate}]
-    lset b 10 $base
-    set p(cp_base) $base
-    foreach i {1 2 3 4} {
-        set offset [expr {16+3*($i-1)}]
-        lset b $offset $ch($i)
-        lset b [expr {$offset+1}] [Telemaster_cpperiod $rate($i) $maxrate]
-        lset b [expr {$offset+2}] 1
-    }
-    set mask 128
-    if {$p(cp_impedance) ne "Off"} {
-        set n [lsearch -exact {1024 2048 4096 8192 16384 32768 65536 131072} $p(cp_impedance)]
-        if {$n < 0} {error "Invalid impedance interval"}
-        set mask [expr {(1 << ($n+1))-1}]
-    }
-    lset b 28 $mask
-    lset b 29 $p(cp_imp_initial)
-    lset b 32 $tc
-    lset b 33 [Telemaster_cpperiod $trate $maxrate]
-    lset b 34 1
-    lset b 35 [Telemaster_cpbyte $p(cp_temperature_measure) {Temperature measure period} 1 255]
-    foreach {offset channel} {40 x 41 y 42 z} {
-        lset b $offset [Telemaster_cpbyte \
-            $p(cp_acc_${channel}_channel) "Accelerometer $channel channel"]
-    }
-    set anyaxis [expr {[lindex $b 40] != 0 || [lindex $b 41] != 0 || [lindex $b 42] != 0}]
-    lset b 43 [expr {$anyaxis ? [Telemaster_cpperiod $accrate $maxrate] : 0}]
-    lset b 44 1
-    set modes [dict create Sleep 0 {Low Power} 1 Normal 2]
-    set ranges [dict create {2 g} 0 {4 g} 1 {8 g} 2 {16 g} 3]
-    set odrs [dict create 12.5 5 25 6 50 7 100 8 200 9 400 10 800 11]
-    set sources [dict create {Filter One} 0 {100 Hz} 1 {100 Hz + 1 Hz} 2]
-    set mode [dict get $modes $p(cp_acc_mode)]
-    set range [dict get $ranges $p(cp_acc_range)]
-    set odr [dict get $odrs $p(cp_acc_odr)]
-    set osr [Telemaster_cpbyte $p(cp_acc_osr) {Accelerometer oversampling} 0 3]
-    set fc [expr {$p(cp_acc_filter) eq "0.24 ODR" ? 128 : 0}]
-    lset b 45 [expr {$mode | ($osr << 5) | $fc}]
-    lset b 46 [expr {$odr | ($osr << 4) | ($range << 6)}]
-    lset b 47 [expr {[dict get $sources $p(cp_acc_source)] << 2}]
-    lset b 48 $nc
-    lset b 49 [Telemaster_cpperiod $nrate $maxrate]
-    lset b 50 1
-    set addr [Telemaster_cpaddress $p(cp_nvm_address) {NVM transmit address}]
-    if {$addr > 2047} {error "NVM address must be 0 to 2047"}
-    lset b 51 [expr {$addr >> 8}]
-    lset b 52 [expr {$addr & 255}]
-    return $b
+	upvar #0 Telemaster_config config
+	upvar #0 Telemaster_info info
+	
+	set b [lrepeat 64 0]
+	lset b 0 0x56
+	lset b 1 0x78
+	lset b 9 1
+	lset b 11 [expr {$config(cp_coupling) eq "DC" ? 1 : 0}]
+	set rates {}
+	foreach i {1 2 3 4} {
+		set rate($i) [Telemaster_cprate $config(cp_x${i}_rate)]
+		if {$rate($i) > 0} {lappend rates $rate($i)}
+		set ch($i) [Telemaster_cpbyte $config(cp_x${i}_channel) "X$i channel"]
+		if {$rate($i) == 0} {
+			# A shift of seven disables acquisition.
+			set shift 7
+		} elseif {$i == 4 && $config(cp_x4_single)} {
+			# Set X4SS and shift the single sample left four places.
+			set shift [expr {4 | 0x08}]
+		} else {
+			set shift 0
+			for {set r $rate($i)} {$r > 64} {set r [expr {$r/2}]} {incr shift}
+		}
+		lset b [expr {11+$i}] $shift
+	}
+	set accrate [Telemaster_cprate $config(cp_acc_rate)]
+	set axischannels {}
+	foreach axis {x y z} {
+		lappend axischannels [Telemaster_cpbyte \
+			$config(cp_acc_${axis}_channel) "Accelerometer $axis channel"]
+	}
+	if {$accrate > 0 && [llength [lsearch -all -not -exact $axischannels 0]] > 0} {
+		lappend rates $accrate
+	}
+	set trate [Telemaster_cprate $config(cp_temperature_rate)]
+	set nrate [Telemaster_cprate $config(cp_nvm_rate)]
+	set tc [Telemaster_cpbyte $config(cp_temperature_channel) {Temperature channel}]
+	set nc [Telemaster_cpbyte $config(cp_nvm_channel) {NVM channel}]
+	if {$trate > 0} {lappend rates $trate}
+	if {$nrate > 0} {lappend rates $nrate}
+	if {[llength $rates] == 0} {set rates {32}}
+	set maxrate [tcl::mathfunc::max {*}$rates]
+	set base [expr {1024 / $maxrate}]
+	lset b 10 $base
+	set config(cp_base) $base
+	foreach i {1 2 3 4} {
+		set offset [expr {16+3*($i-1)}]
+		lset b $offset $ch($i)
+		lset b [expr {$offset+1}] [Telemaster_cpperiod $rate($i) $maxrate]
+		lset b [expr {$offset+2}] 1
+	}
+	set mask 128
+	if {$config(cp_impedance) ne "Off"} {
+		set n [lsearch -exact {1024 2048 4096 8192 16384 32768 65536 131072} \
+			$config(cp_impedance)]
+		if {$n < 0} {error "Invalid impedance interval"}
+		set mask [expr {(1 << ($n+1))-1}]
+	}
+	lset b 28 $mask
+	lset b 29 $config(cp_imp_initial)
+	lset b 32 $tc
+	lset b 33 [Telemaster_cpperiod $trate $maxrate]
+	lset b 34 1
+	lset b 35 [Telemaster_cpbyte $config(cp_temperature_measure) {Temperature measure period} 1 255]
+	foreach {offset channel} {40 x 41 y 42 z} {
+		lset b $offset [Telemaster_cpbyte \
+			$config(cp_acc_${channel}_channel) "Accelerometer $channel channel"]
+	}
+	set anyaxis [expr {[lindex $b 40] != 0 || [lindex $b 41] != 0 || [lindex $b 42] != 0}]
+	lset b 43 [expr {$anyaxis ? [Telemaster_cpperiod $accrate $maxrate] : 0}]
+	lset b 44 1
+	set modes [dict create Sleep 0 {Low Power} 1 Normal 2]
+	set ranges [dict create {2 g} 0 {4 g} 1 {8 g} 2 {16 g} 3]
+	set odrs [dict create 12.5 5 25 6 50 7 100 8 200 9 400 10 800 11]
+	set sources [dict create {Filter One} 0 {100 Hz} 1 {100 Hz + 1 Hz} 2]
+	set mode [dict get $modes $config(cp_acc_mode)]
+	set range [dict get $ranges $config(cp_acc_range)]
+	set odr [dict get $odrs $config(cp_acc_odr)]
+	set osr [Telemaster_cpbyte $config(cp_acc_osr) {Accelerometer oversampling} 0 3]
+	set fc [expr {$config(cp_acc_filter) eq "0.24 ODR" ? 128 : 0}]
+	lset b 45 [expr {$mode | ($osr << 5) | $fc}]
+	lset b 46 [expr {$odr | ($osr << 4) | ($range << 6)}]
+	lset b 47 [expr {[dict get $sources $config(cp_acc_source)] << 2}]
+	lset b 48 $nc
+	lset b 49 [Telemaster_cpperiod $nrate $maxrate]
+	lset b 50 1
+	set addr [Telemaster_cpaddress $config(cp_nvm_address) {NVM transmit address}]
+	if {$addr > 2047} {error "NVM address must be 0 to 2047"}
+	lset b 51 [expr {$addr >> 8}]
+	lset b 52 [expr {$addr & 255}]
+	return $b
 }
 
-# Decode the file into a temporary array, committing only after validation.
+# 
+# Telemaster_cpload loads a configuration file and populates the menubuttons
+# with its contents. We first validate the configuration, and only then do
+# we commit. 
+#
 proc Telemaster_cpload {path} {
-    upvar #0 Telemaster_config p
-    set fd [open $path r]
-    set text [read $fd]
-    close $fd
-    set b {}
-    foreach line [split $text \n] {
-        set line [string trim [lindex [split $line {;}] 0]]
-        foreach v $line {
-            set n [Telemaster_cpaddress $v Byte]
-            if {$n > 255} {error "Byte out of range: $v"}
-            lappend b $n
-        }
-    }
-    if {[llength $b] != 64 || [lrange $b 0 1] ne {86 120}} {error "Expected 64 bytes with key 0x5678"}
-    set base [lindex $b 10]
-    if {$base == 0} {error "Zero dispatch period"}
-    set q(cp_coupling) [lindex {AC DC} [lindex $b 11]]
-    if {$q(cp_coupling) eq ""} {error "Invalid coupling"}
-    foreach {name offset allowed} {x1 16 {32 64 128 256 512 1024} x2 19 {32 64 128 256 512 1024} x3 22 {32 64 128 256 512 1024} x4 25 {32 64 128 256 512 1024} temperature 32 {32} nvm 48 {1024} acc 42 {32 64 128 256 512}} {
-        set period [lindex $b [expr {$offset+1}]]
-        set r Off
-        if {$period != 0} {
-            set d [expr {$base*$period}]
-            if {1024 % $d != 0 || (1024/$d) ni $allowed} {error "Unsupported $name transmit period"}
-            set r [expr {1024/$d}]
-        }
-        set q(cp_${name}_rate) $r
-        if {$name ne "acc"} {set q(cp_${name}_channel) [lindex $b $offset]}
-    }
-    set q(cp_x4_single) [expr {([lindex $b 15]&8)!=0}]
-    set mask [lindex $b 28]
-    set q(cp_impedance) Off
-    if {$mask != 128} {
-        set n [lsearch -exact {1 3 7 15 31 63 127 255} $mask]
-        if {$n < 0} {error "Unsupported impedance mask"}
-        set q(cp_impedance) [expr {1024 << $n}]
-    }
-    set q(cp_imp_initial) [lindex $b 29]
-    set q(cp_temperature_measure) [lindex $b 35]
-    foreach {axis offset} {x 40 y 41 z 42} {set q(cp_acc_${axis}_channel) [lindex $b $offset]}
-    lassign [lrange $b 45 47] c0 c1 c2
-    set q(cp_acc_mode) [lindex {Sleep {Low Power} Normal} [expr {$c0&3}]]
-    set q(cp_acc_range) [lindex {{2 g} {4 g} {8 g} {16 g}} [expr {$c1>>6}]]
-    set q(cp_acc_odr) [lindex {12.5 25 50 100 200 400 800} [expr {($c1&15)-5}]]
+	upvar #0 Telemaster_config config
+	upvar #0 Telemaster_info info
+	
+	set fd [open $path r]
+	set text [read $fd]
+	close $fd
+	set b {}
+	foreach line [split $text \n] {
+		set line [string trim [lindex [split $line {;}] 0]]
+		foreach v $line {
+			set n [Telemaster_cpaddress $v Byte]
+			if {$n > 255} {error "Byte out of range: $v"}
+			lappend b $n
+		}
+	}
+	if {[llength $b] != 64 || [lrange $b 0 1] ne {86 120}} {
+		error "Expected 64 bytes with key 0x5678"
+	}
+	set base [lindex $b 10]
+	if {$base == 0} {error "Zero dispatch period"}
+	set q(cp_coupling) [lindex {AC DC} [lindex $b 11]]
+	if {$q(cp_coupling) eq ""} {error "Invalid coupling"}
+	foreach {name offset allowed} {x1 16 {32 64 128 256 512 1024} \
+		x2 19 {32 64 128 256 512 1024} \
+		x3 22 {32 64 128 256 512 1024} \
+		x4 25 {32 64 128 256 512 1024} \
+		temperature 32 {32} \
+		nvm 48 {1024} \
+		acc 42 {32 64 128 256 512} } {
+		set period [lindex $b [expr {$offset+1}]]
+		set r Off
+		if {$period != 0} {
+			set d [expr {$base*$period}]
+			if {1024 % $d != 0 || (1024/$d) ni $allowed} {
+				error "Unsupported $name transmit period"
+			}
+			set r [expr {1024/$d}]
+		}
+		set q(cp_${name}_rate) $r
+		if {$name ne "acc"} {set q(cp_${name}_channel) [lindex $b $offset]}
+	}
+	set q(cp_x4_single) [expr {([lindex $b 15]&8)!=0}]
+	set mask [lindex $b 28]
+	set q(cp_impedance) Off
+	if {$mask != 128} {
+		set n [lsearch -exact {1 3 7 15 31 63 127 255} $mask]
+		if {$n < 0} {error "Unsupported impedance mask"}
+		set q(cp_impedance) [expr 1024 << $n]
+	}
+	set q(cp_imp_initial) [lindex $b 29]
+	set q(cp_temperature_measure) [lindex $b 35]
+	foreach {axis offset} {x 40 y 41 z 42} {
+		set q(cp_acc_${axis}_channel) [lindex $b $offset]
+	}
+	lassign [lrange $b 45 47] c0 c1 c2
+	set q(cp_acc_mode) [lindex {Sleep {Low Power} Normal} [expr $c0&3]]
+	set q(cp_acc_range) [lindex {{2 g} {4 g} {8 g} {16 g}} [expr $c1>>6]]
+	set q(cp_acc_odr) [lindex {12.5 25 50 100 200 400 800} [expr ($c1&15)-5]]
 	if {($q(cp_acc_mode) in {Sleep {Low Power}}) && ($q(cp_acc_odr) eq "")} {
 		set q(cp_acc_odr) 25
 	}
-    set q(cp_acc_osr) [expr {$q(cp_acc_mode) eq "Low Power" ? (($c0>>5)&3) : (($c1>>4)&3)}]
-    set q(cp_acc_filter) [lindex {{0.45 ODR} {0.24 ODR}} [expr {$c0>>7}]]
-    set q(cp_acc_source) [lindex {{Filter One} {100 Hz} {100 Hz + 1 Hz} {Filter One}} [expr {($c2>>2)&3}]]
-    if {$q(cp_acc_mode) eq "" || $q(cp_acc_odr) eq ""} {error "Unsupported accelerometer mode or ODR"}
-    set q(cp_nvm_address) [expr {([lindex $b 51]<<8)|[lindex $b 52]}]
-    array set p [array get q]
-    return $b
+	set q(cp_acc_osr) [expr {$q(cp_acc_mode) eq "Low Power" \
+		? (($c0>>5)&3) : (($c1>>4)&3)}]
+	set q(cp_acc_filter) [lindex {{0.45 ODR} {0.24 ODR}} [expr $c0>>7]]
+	set q(cp_acc_source) [lindex \
+		{{Filter One} {100 Hz} {100 Hz + 1 Hz} {Filter One}} \
+		[expr ($c2>>2)&3]]
+	if {$q(cp_acc_mode) eq "" || $q(cp_acc_odr) eq ""} {
+		error "Unsupported accelerometer mode or ODR"
+	}
+	set q(cp_nvm_address) [expr ([lindex $b 51]<<8)|[lindex $b 52]]
+	array set p [array get q]
+	return $b
 }
 
+#
+# Telemaster_cpwarnings generates warnings when passed a configuration string
+# that is not valid.
+#
 proc Telemaster_cpwarnings {b} {
-    set warnings {}
-    set seen [dict create]
-    foreach {name ch period} {X1 16 17 X2 19 20 X3 22 23 X4 25 26 Temperature 32 33 Ax 40 43 Ay 41 43 Az 42 43 NVM 48 49} {
-        set c [lindex $b $ch]
-        if {![lindex $b $period] || ($name in {Ax Ay Az} && !$c)} {continue}
-        if {$c%16 in {0 15}} {lappend warnings "$name: illegal channel $c"}
-        if {[dict exists $seen $c]} {lappend warnings "$name and [dict get $seen $c] share channel $c"}
-        dict set seen $c $name
-    }
-    if {[lindex $b 43] && ([lindex $b 45]&3)==0} {lappend warnings "Accelerometer telemetry enabled in sleep mode"}
-    return $warnings
+	upvar #0 Telemaster_config config
+	upvar #0 Telemaster_info info
+	
+	set warnings {}
+	set seen [dict create]
+	foreach {name ch period} {X1 16 17 X2 19 20 X3 22 23 X4 25 26 \
+			Temperature 32 33 Ax 40 43 Ay 41 43 Az 42 43 NVM 48 49} {
+		set c [lindex $b $ch]
+		if {![lindex $b $period] || ($name in {Ax Ay Az} && !$c)} {continue}
+		if {$c%16 in {0 15}} {
+			lappend warnings "$name: illegal channel $c"
+		}
+		if {[dict exists $seen $c]} {
+			lappend warnings "$name and [dict get $seen $c] share channel $c"
+		}
+		dict set seen $c $name
+	}
+	if {[lindex $b 43] && ([lindex $b 45]&3)==0} {
+		lappend warnings "Accelerometer telemetry enabled in sleep mode"
+	}
+	return $warnings
 }
 
+#
+# Telemaster_caption either recalls an old configuration by reading a file or
+# saves an existing calibration by writing to a file.
+#
 proc Telemaster_cpaction {action f} {
-    upvar #0 Telemaster_config p
-    if {[catch {
-        if {$action eq "load"} {
-            set original [Telemaster_cpload $p(config_file)]
-            set p(cp_summary) "Loaded 64 bytes. Compile recalculates shifts and resets counters."
-        } else {
-            set b [Telemaster_cpconfiguration]
-            set warnings [Telemaster_cpwarnings $b]
-            if {[llength $warnings] && [tk_messageBox -parent $f -type yesno -icon warning -message "[join $warnings \n]\n\nCompile anyway?"] ne "yes"} {return}
-            set labels {Key-HI Key-LO Reserved Reserved Reserved Reserved Reserved Reserved Reserved Dispatch-index Dispatch-period DC-coupling X1-shift X2-shift X3-shift X4-config X1-channel X1-period X1-index X2-channel X2-period X2-index X3-channel X3-period X3-index X4-channel X4-period X4-index Impedance-mask Initial-impedance Reserved Reserved Temp-channel Temp-period Temp-index Temp-measure-period Temp-timer-HI Temp-timer-LO Reserved Reserved Ax-channel Ay-channel Az-channel Acc-period Acc-index ACC_CONFIG0 ACC_CONFIG1 ACC_CONFIG2 NVM-channel NVM-period NVM-index NVM-address-HI NVM-address-LO}
-            set fd [open $p(config_file) w]
-            try {
-                for {set i 0} {$i<64} {incr i} {
-                    set label [lindex $labels $i]
-                    if {$label eq ""} {set label Reserved}
-                    puts $fd [format {0x%02X ; %s} [lindex $b $i] $label]
-                }
-            } finally {close $fd}
-            set p(cp_summary) "Compiled 64 bytes to [file tail $p(config_file)]."
-        }
-    } err options]} {
-        if {[dict get $options -code] == 0} {return}
-        set p(cp_summary) "ERROR: $err"
-        tk_messageBox -parent $f -icon error -type ok -message $err
-    }
+	upvar #0 Telemaster_config config
+	upvar #0 Telemaster_info info
+	
+	if {[catch {
+		if {$action eq "recall} {
+			set original [Telemaster_cpload $config(config_file)]
+			LWDAQ_print $info(config_text) "Loaded 64 bytes.\
+				Compile recalculates shifts and resets counters."
+		} else {
+			set b [Telemaster_cpconfiguration]
+			set warnings [Telemaster_cpwarnings $b]
+			if {[llength $warnings] > 0} {
+				Telemaster_print "ERROR: $warnings"
+				return ""
+			}
+			set labels {Key-HI Key-LO Reserved Reserved Reserved Reserved \
+				Reserved Reserved Reserved Dispatch-index Dispatch-period \
+				DC-coupling X1-shift X2-shift X3-shift X4-config X1-channel \
+				X1-period X1-index X2-channel X2-period X2-index X3-channel \
+				X3-period X3-index X4-channel X4-period X4-index Impedance-mask \
+				Initial-impedance Reserved Reserved Temp-channel Temp-period \
+				Temp-index Temp-measure-period Temp-timer-HI Temp-timer-LO \
+				Reserved Reserved Ax-channel Ay-channel Az-channel Acc-period \
+				Acc-index ACC_CONFIG0 ACC_CONFIG1 ACC_CONFIG2 NVM-channel \
+				NVM-period NVM-index NVM-address-HI NVM-address-LO}
+			set fd [open $config(config_file) w]
+			try {
+				for {set i 0} {$i<64} {incr i} {
+					set label [lindex $labels $i]
+					if {$label eq ""} {set label Reserved}
+					puts $fd [format {0x%02X ; %s} [lindex $b $i] $label]
+				}
+			} finally {close $fd}
+			LWDAQ_print $info(config_text) "Compiled 64 bytes to\
+				[file tail $config(config_file)]."
+		}
+	} error_message options]} {
+		if {[dict get $options -code] == 0} {return}
+		LWDAQ_print $info(config_text) $error_message
+	}
 }
 
 #
@@ -1419,6 +1552,11 @@ proc Telemaster_configurator {n} {
 	}
 	pack $f.stop -side left -expand 1
 
+	button $f.recall -text "Read" -command [list Telemaster_cpaction recall $f]
+	pack $f.recall -side left
+	button $f.save -text "Write" -command [list Telemaster_cpaction save $f]
+	pack $f.save -side left
+	
 	set f [frame $w.program]
 	pack $f -side top -fill x
 	
