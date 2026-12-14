@@ -4779,16 +4779,18 @@ proc Neuroexporter_set_start {where {report 1}} {
 	# Determine the time with respect to the beginning of the archive at which
 	# we want to begin our export. We round to the nearest second. The Interval
 	# command has us begin at the start of the current interval. This time is
-	# saved in play_time. The Step command takes us to the end of the current
-	# interval using the play interval length, which is stored in play_interval.
-	# The Archive command, or any other command, takes us back to the start of
-	# the archive.
+	# saved in play_time_copy, while the play_time value will point to the end
+	# of the displayed interval when we have just played or stepped through an
+	# interval. The Step command takes us to the end of the current interval
+	# using the play interval length, which is stored in play_interval. The
+	# Archive command, or any other command, takes us back to the start of the
+	# archive.
 	switch $where {
 		"Interval" {
-			set st [expr round($config(play_time))]
+			set st [expr round($info(play_time_copy))]
 		}
 		"Step" {
-			set st [expr round($config(play_time) + $config(play_interval))]
+			set st [expr round($info(play_time_copy) + $config(play_interval))]
 		}
 		default {
 			set st "0"
