@@ -248,13 +248,12 @@ proc Neuroplayer_init {} {
 	set config(bp_set) 200.0
 	set info(bp_reset) 10000.0
 #
-# We set the array of selected frequencies for reconstruction to an empty
-# string. During reconstruction, we will set them to a value picked from the
-# default sample rate string. We also have a f_alert parameter for each channel,
-# that we set to "Extra" if we have too many, "Poor" if we have too few, "None"
-# if the channel has not been active yet, "Okay" if we have the correct number,
-# and "Gone" if it was active once, but has since vanished. Once the channel
-# becomes inactive, it's most recent alert remains in place.
+# For each channel we initialize the number of samples received and the sample
+# rate to zero, and the channel status to "None". During reconstruction we
+# determine the sample rate and set the status to "Extra" if we receive too many
+# samples, "Loss" if we receive too few, and "Okay" otherwise. The activity and
+# calibration panels use "Off" to indicate a previously active channel that is
+# no longer active.
 #
 	for {set id $info(min_id)} {$id <= $info(max_id)} {incr id} {
 		set info(qty_$id) "0"
@@ -606,7 +605,7 @@ proc Neuroplayer_init {} {
 # Neuroexporter settings.
 #
 	set info(export_help_url) \
-		"http://www.opensourceinstruments.com/Electronics/A3018/Neuroplayer.html#Exporting%20Data"
+"http://www.opensourceinstruments.com/Electronics/A3018/Neuroplayer.html#Exporting%20Data"
 	set info(export_panel) $info(window)\.export
 	set info(export_text) $info(window)\.export.text
 	set info(edf_panel) $info(export_panel)\.edf
@@ -921,8 +920,8 @@ proc Neuroplayer_list {{index 0} {fl ""}} {
 	}
 	set fl [lsort -dictionary $fl]
 
-	# If the index is greater than zero, we look for a matching overview
-	# window. If we find it, we raise it and exit.
+	# If the index is greater than zero, we look for a matching list window. If
+	# we find it, we raise it and return.
 	if {$index > 0} {
 		set w $info(window)\.list_$index
 		if {[winfo exists $w]} {
@@ -1704,18 +1703,19 @@ proc Neuroplayer_command {action} {
 # signal. The returned signal format is a space-delimited string giving a
 # sequence of messages. Each message is a timestamp followed by a sample value.
 # The timestamp is an integer number of clock ticks from the beginning of the
-# playback interval. The timestamps and vsample alues alternate in the return
+# playback interval. The timestamps and sample values alternate in the return
 # string, separated by single spaces. The "extracted" signal is a list of
 # messages that exist in the data image. The "reconstructed" signal is the
-# extracted signal with substitute messages inserted and bad messages removed,
-# so as to create a signal with info(sps) messages. To perform extraction and
+# extracted signal with substitute messages inserted and bad messages removed.
+# We expect info(sps) messages per second of playback. To perform extraction and
 # reconstruction, the routine calls lwdaq_receiver from the lwdaq library. See
 # the Receiver Manual for more information, and also the LWDAQ Command
-# Reference. The routine takes a single parameter: a channel code, which is of
-# the form "id" or "id:f" or "id:f" where "id" is the channel number and "f" is
-# its nominal message rate per second. If status_only is set, we don't
-# reconstruct, but return after determining if there is loss, extra, or okay
-# reception.
+# Reference. The routine takes two optional parameters, channel_code and
+# status_only. The channel code is of the form "id" or "id:f", where "id" is the
+# channel number and "f" is its nominal sample rate in samples per second. If
+# the channel code is omitted or empty, we use info(channel_code). If
+# status_only is true, we determine the nominal sample rate and reception status
+# and return "0 0" without extracting or reconstructing the signal.
 # 
 proc Neuroplayer_signal {{channel_code ""} {status_only 0}} {
 	upvar #0 Neuroplayer_info info
@@ -1740,15 +1740,15 @@ proc Neuroplayer_signal {{channel_code ""} {status_only 0}} {
 		set num_received $a 
 	}
 	
-	# The sample rate may be set by the channel code. If not, we look at the
-	# expected sample rate value that may be defined through the activity panel.
+	# We obtain the nominal sample rate from the channel code, if specified.
+	# Otherwise, the sample rate will be an empty string.
 	set sps [lindex $parameters 1]
 
-	# We guess the sample rate if it is not already set to a integer value. The
-	# default sample rate can be a single value or a list of values, the closest
-	# of which to the number of messages received is the one that will be
-	# picked. If our search for the correct sample rate fails because there are
-	# too many messages, we use the highest value in the default list.
+	# We guess the sample rate if it is not already set to an integer value. We
+	# select the lowest sample rate in the default list for which the number of
+	# messages received is less than the number expected in the playback
+	# interval multiplied by extra_fraction. If no sample rate satisfies this
+	# condition, we use the highest rate in the list.
 	if {![string is integer -strict $sps]} {
 		set fl [lsort -integer -decreasing [string trim $config(default_sps)]]
 		set sps [lindex $fl 0]
@@ -1909,10 +1909,10 @@ proc Neuroplayer_signal {{channel_code ""} {status_only 0}} {
 }
 
 #
-# Neuroplayer_values extracts only the value values from the Neuroplayer
-# signal. If there are values missing, it adds values so that we have a power
-# of two number of values to pass to the fft later. If there are too many values,
-# we remove some until the number is correct.
+# Neuroplayer_values extracts the sample values from the signal. If
+# reconstruction is disabled, we adjust the number of values to match the number
+# of samples we expect in the playback interval. We repeat the last value if we
+# have too few and remove values from the end of the list if we have too many.
 #
 proc Neuroplayer_values {{signal ""}} {
 	upvar #0 Neuroplayer_info info
@@ -1921,7 +1921,7 @@ proc Neuroplayer_values {{signal ""}} {
 	if {$signal == ""} {set signal $info(signal)}
 
 	set values ""
-	foreach {t v} $info(signal) {append values "$v "}
+	foreach {t v} $signal {append values "$v "}
 	
 	if {!$config(enable_reconstruct)} {
 		set missing [expr round($info(sps) * $info(play_interval_copy) \
@@ -2022,8 +2022,8 @@ proc Neuroplayer_overview {{fn ""} } {
 		return ""
 	}
 
-	# Now we have the index providing an unused list name, so create the window
-	# and its configuration array.
+	# We create the overview window if it does not already exist. Otherwise, we
+	# raise the window and check whether we are looking at the same archive.
 	set w $info(window)\.overview
 
 	if {![winfo exists $w]} {
@@ -2163,7 +2163,7 @@ proc Neuroplayer_overview {{fn ""} } {
 	if {!$existing_file} {
 		# Get the payload length from the file metadata.
 		if {[catch {
-			set metadata [LWDAQ_ndf_string_read $config(play_file)]
+			set metadata [LWDAQ_ndf_string_read $ov_config(fn)]
 		} error_message]} {
 			Neuroplayer_print "ERROR: $error_message."
 			return ""			
@@ -2227,7 +2227,7 @@ proc Neuroplayer_overview_jump {x y} {
 
 #
 # Neuroplayer_overview_cursor draws a vertical line over the plot to show the
-# start of the current playback interval, assuming the file displayed is the
+# midpoint of the current playback interval, assuming the file displayed is the
 # current play file.
 #
 proc Neuroplayer_overview_cursor {} {
@@ -2467,12 +2467,13 @@ proc Neuroplayer_overview_plot {} {
 }
 
 #
-# Neuroplayer_overview_excerpt extracts the overview time interval and writes
-# it to disk as a newly-created NDF file, including all channels. This new
-# archive will be written to a file Xt.ndf in the same directory as the original
-# archive, where "X" is the letter X to begin the file name and "t" is the UNIX
-# time taken from the original archive name. The new archive's metadata will
-# include a comment giving the original file name and the time period extracted.
+# Neuroplayer_overview_excerpt writes the selected interval of the archive to a
+# new NDF file, including all channels. We name the file Xt.ndf and save it in
+# the same directory as the original archive. We obtain "t" by adding t_min to
+# the UNIX time taken from the original file name and rounding the sum to the
+# nearest second. If we cannot obtain the UNIX time from the file name, we use
+# zero in its place. We copy the original metadata and append a comment giving
+# the original file name and the time interval extracted.
 #
 proc Neuroplayer_overview_excerpt {} {
 	upvar #0 Neuroplayer_info info
@@ -2551,8 +2552,8 @@ proc Neuroplayer_overview_newndf {step} {
 		return ""
 	}
 	
-	# We see if there is later file in the directory tree. If so,
-	# switch to this file.
+	# We add step to the index of the current file to move forward or backward
+	# in the sorted list. If the new index is out of range, we abort.
 	set file_name [lindex $fl [expr $index + $step]]
 	if {$file_name == ""} {
 		Neuroplayer_print "ERROR: Overview failed to step=$step,\
@@ -2937,8 +2938,8 @@ proc Neuroclassifier_change {event} {
 		# Hilite the event in the text window.
 		Neuroclassifier_select $event
 
-		# Determine the event's index using the tag on its Go button,
-		# and use this to re-plot the event in its new color.	
+		# We obtain the event's index from the tag on its <J> button and use the
+		# index to re-plot the event in its new color.
 		set go_index [lindex [split $index .] 0]\.1
 		set tags [$t tag names $go_index]
 		if {[regexp {event_([0-9]+)} $tags tag event_index]} {
@@ -3137,7 +3138,8 @@ proc Neuroclassifier_event_list {} {
 	set contents [split [string trim [$t get 1.0 end]] \n]
 	set event_list ""
 	foreach event $contents {
-		while {![string match -nocase "*.ndf" [lindex $event 0]]} {
+		while {([llength $event] > 0) \
+				&& ![string match -nocase "*.ndf" [lindex $event 0]]} {
 			set event [lrange $event 1 end]
 		}
 		if {([llength $event] >= $info(sii)+$info(cbo))} {
@@ -3148,9 +3150,9 @@ proc Neuroclassifier_event_list {} {
 }
 
 #
-# Neuroclassifier_refresh extracts the event list from the text window,
-# then calls the list command to re-write the text window and re-plot
-# the map.
+# Neuroclassifier_refresh extracts the event list from the text window and calls
+# Neuroclassifier_display to re-write the text window and re-plot the map. It
+# returns the number of events in the list.
 #
 proc Neuroclassifier_refresh {} {
 	upvar #0 Neuroplayer_config config
@@ -3250,19 +3252,18 @@ proc Neuroclassifier_classify {metrics setup} {
 }
 
 #
-# Neuroclassifier_processing accepts a characteristics line as input. If there
-# are mutliple channels recorded in this line, the routine separates the
-# characteristics of each channel, producing one event per channel. It searches
-# the event library for each event, and if it find the event, it hilites the
-# event in the library and makes it visible in the text window. Otherwise, the
-# routine checks to see if the event qualifies as unusual. The first metric
-# should be greater than the classifier threshold. If the event is unusual, the
-# routine finds the closest match to the event in the library and classifies the
-# event as being of the same type. In either case, the routine plots the
-# characteristics of the event upon the map. In the special case where we are
-# re-processing the event libarary to obtain new metrics, the routine replaces
-# the existing baseline power and metrics for each library event with the
-# newly-calculated values from the processor.
+# Neuroclassifier_processing separates a line of characteristics into one event
+# per channel. We use the absolute value of classifier_tmi to select the
+# threshold metric, counting from one. If the index is positive, the metric must
+# be greater than or equal to the threshold. If the index is negative, the
+# metric must be less than the threshold. If we find the event in the library,
+# we hilite it and display its type if it passes the threshold test, or Normal
+# otherwise. When re-processing the library, we replace the baseline power and
+# metrics with the new values from the processor. For an event outside the
+# library, a first metric of zero indicates Loss. Otherwise, we classify the
+# event as Normal if it fails the threshold test. If it passes, we assign it the
+# type of the closest library event within the match limit, or Unknown if there
+# is no such event. We plot each event on the map.
 #
 proc Neuroclassifier_processing {characteristics} {
 	upvar #0 Neuroplayer_config config
@@ -3453,11 +3454,10 @@ proc Neuroclassifier_processing {characteristics} {
 }
 
 #
-# Neuroclassifier_reprocess goes through the events in the text window and
-# re-processes each of them so as to replace the old characteristics with 
-# those generated by the Neuroplayer's current processor script. Before
-# reprocessing, the routine sorts the events by event type, so that in the 
-# new library, all events of the same type will be grouped together.
+# Neuroclassifier_reprocess goes through the events in the text window in the
+# order in which they appear. We use the Neuroplayer's current processor script
+# to replace the old characteristics. When we have re-processed all the events,
+# we sort them by event type and display the sorted list.
 #
 proc Neuroclassifier_reprocess {{index 0}} {
 	upvar #0 Neuroplayer_config config
@@ -3491,11 +3491,13 @@ proc Neuroclassifier_reprocess {{index 0}} {
 }
 
 #
-# Neuroclassifier_compare goes through the event list and measures the
-# distance between every pair of events of differing types, and compares
-# this distance to the match limit. If the distance is less, the Classifier
-# prints the pair of events to the Neuroplayer text window as a pair of
-# potentially-contradictory events.
+# Neuroclassifier_compare compares pairs of library events that pass the same
+# threshold test we use in Neuroclassifier_processing. If two events have the
+# same archive name, time, and channel number, we report a duplicate if their
+# types agree and a contradiction if they differ. For other pairs of differing
+# types, we report a mismatch if the numbers of metrics differ. Otherwise, we
+# calculate the distance between the events using the enabled metrics and report
+# an overlap if the distance is less than the match limit.
 #
 proc Neuroclassifier_compare {} {
 	upvar #0 Neuroplayer_config config
@@ -3516,9 +3518,13 @@ proc Neuroclassifier_compare {} {
 		incr index
 	}
 	
-	# Notify the user that comparison has begun.
+	# Notify the user that comparison has begun. We will be honoring the
+	# threshold metric index and the threshold declared in the classifier
+	# configuration.
+	set tmi $config(classifier_tmi)
+	set threshold $config(classifier_threshold)
 	Neuroplayer_print "\nComparison of Library Events" purple
-	Neuroplayer_print "Threshold: $config(classifier_threshold),\
+	Neuroplayer_print "Threshold: $threshold, index: $tmi,\
 		limit: $config(classifier_match_limit),\
 		metrics: $metric_list\." purple
 
@@ -3535,7 +3541,15 @@ proc Neuroclassifier_compare {} {
 		return ""
 	}
 	
-	# Go through the event list, comparing each event to every other event.
+	# The metric we will be using with the threshold is pointed to by the
+	# threshold metric index, but |index| = 1 should point to the first metric,
+	# and the first metric is element zero in our event, so we subtract one from
+	# the absolute value of tmi to get the threshold metric index in events e1
+	# and e2. Note that the sign of tmi is used to indicate whether or not the
+	# threshold should be an upper or lower limit.
+	set etmi [expr abs($tmi) - 1]
+
+	# Compare each pair of events that pass the threshold test.
 	catch {$info(classification_label) configure -text "Comparing" -fg white -bg black}
 	set count 0
 	while {[llength $events] > 1} {
@@ -3546,14 +3560,18 @@ proc Neuroclassifier_compare {} {
 			set e1 [lrange $e1 1 end]
 		}
 		set events [lrange $events 1 end]
-		if {[lindex $e1 0] < $config(classifier_threshold)} {continue}
+		set tmv [lindex $e1 $etmi]
+		if {($tmv == "") || (($tmi > 0) && ($tmv < $threshold)) \
+			|| (($tmi < 0) && ($tmv >= $threshold))} {continue}
 		foreach event2 $events {
 			set e2 $event2
 			foreach v {fn pt id et bp} {
 				set $v\_2 [lindex $e2 0]
 				set e2 [lrange $e2 1 end]
 			}
-			if {[lindex $e2 0] < $config(classifier_threshold)} {continue}
+			set tmv [lindex $e2 $etmi]
+			if {($tmv == "") || (($tmi > 0) && ($tmv < $threshold)) \
+				|| (($tmi < 0) && ($tmv >= $threshold))} {continue}
 			if {($fn_1 == $fn_2) && ($pt_1 == $pt_2) && ($id_1 == $id_2)} {
 				if {$et_1 == $et_2} {
 					Neuroplayer_print "Duplicates:"
@@ -3651,11 +3669,11 @@ proc Neuroclassifier_continue {} {
 }
 
 #
-# Neuroclassifier_batch_classification selects one or more characteristics 
-# files and goes through them comparing each interval to the classifier
-# events. It does this for the channels specified in the channel select
-# string in the main Neuroplayer window. The result is a text window
-# containing a list of events that we can cut and paste into a file.
+# Neuroclassifier_batch_classification opens the Batch Classification panel. We
+# select one or more characteristics files and specify the channels to process
+# in the Channel Numbers entry. We compare intervals that pass the threshold
+# test with events in the library. We write events of the selected types to one
+# or more output files and print the event counts in the text window.
 #
 proc Neuroclassifier_batch_classification {{state "Start"}} {
 	upvar #0 Neuroplayer_config config
@@ -3705,9 +3723,11 @@ proc Neuroclassifier_batch_classification {{state "Start"}} {
 		}
 		pack $f.ofl $f.sof -side left -expand yes
 		label $f.tl -text "Threshold:" -fg blue
-		entry $f.te -textvariable Neuroplayer_config(classifier_threshold) \
-			-width 6
-		pack $f.te $f.tl -side right	
+		entry $f.te -textvariable Neuroplayer_config(classifier_threshold) -width 6
+		pack $f.tl $f.te -side left
+		label $f.tmil -text "Index:" -fg blue
+		entry $f.tmie -textvariable Neuroplayer_config(classifier_tmi) -width 3
+		pack $f.tmil $f.tmie -side left
 		
 		set f [frame $w.f2]
 		pack $f -side top -fill x
@@ -3816,6 +3836,16 @@ proc Neuroclassifier_batch_classification {{state "Start"}} {
 			LWDAQ_print $nbc(t) "ERROR: No library events exist or are selected."
 			return ""
 		}
+
+		# Check the threshold metric index before we open the output file.
+		set tmi $config(classifier_tmi)
+		set threshold $config(classifier_threshold)
+		if {![string is integer -strict $tmi] || ($tmi == 0) \
+			|| (abs($tmi) > [llength $config(classifier_metrics)])} {
+			LWDAQ_print $nbc(t) "ERROR: Invalid threshold metric index \"$tmi\"."
+			return ""
+		}
+		set etmi [expr $info(cbo)+abs($tmi)]
 		
 		set nbc(run) 1
 		set nbc(setup) 1
@@ -3905,7 +3935,12 @@ proc Neuroclassifier_batch_classification {{state "Start"}} {
 					incr count_$id
 					if {$nbc(en_$id)} {
 						incr total_interval_count
-						if {[lindex $c $metrics_start] > $config(classifier_threshold)} {
+						set tmv [lindex $c $etmi]
+						if {[lindex $c $metrics_start] == 0.0} {
+							incr loss_count_$id
+							incr total_loss_count
+						} elseif {(($tmv >= $threshold) && ($tmi > 0)) \
+							|| (($tmv < $threshold) && ($tmi < 0))} {
 							incr event_count
 							set baseline_pwr [lindex $c $info(cbo)]
 							set metrics [lrange $c $metrics_start $metrics_end]
@@ -3924,10 +3959,6 @@ proc Neuroclassifier_batch_classification {{state "Start"}} {
 								incr match_count
 								incr match_count_$id\_$type
 							}
-						}
-						if {[lindex $c $metrics_start] == 0.0} {
-							incr loss_count_$id
-							incr total_loss_count
 						}
 					}
 					set c [lrange $c [expr $metrics_end+1] end]
@@ -3957,7 +3988,7 @@ proc Neuroclassifier_batch_classification {{state "Start"}} {
 
 		LWDAQ_print $nbc(t) "Total of $total_interval_count intervals,\
 			$total_loss_count with signal loss,\
-			$event_count above threshold,\
+			$event_count passed the threshold test,\
 			$match_count matched types."
 		LWDAQ_print $nbc(t) "Done." purple
 		set nbc(run) 0
@@ -3966,9 +3997,9 @@ proc Neuroclassifier_batch_classification {{state "Start"}} {
 }
 
 #
-# Neuroclassifier_save saves the events listed in the Classifier test
-# window to a file, and refreshes the text window and map. If no file
-# is passed to the routine, it opens a file browser.
+# Neuroclassifier_save writes the events listed in the Classifier text window to
+# a file, one event per line. If we do not specify a file name, the routine
+# opens a file browser and suggests the name Event_Library.txt.
 #
 proc Neuroclassifier_save {{name ""}} {
 	upvar #0 Neuroplayer_config config
@@ -4038,23 +4069,22 @@ proc Neuroclassifier_load {{name ""}} {
 # data, and it is these routines that make use of the list the lwdaq_receiver
 # fills out. The list allows the routines to find the message payloads that they
 # need to calculate position and return median power values. The filtering
-# performed by this routine is first-order. In order to provide the filtered
-# output for the current interval, the routine needs the unfiltered and filtered
-# output from the final slice of the previous interval. Each telemetry channel
-# has its own tracker history variable of the form info(tracker_id) where "id"
-# is the channel number. The extract routine sets the tracker history equal to
-# the final slice of the previous interval followed by all the slices of this
-# interval. In the routine, the current channel number's history is referred to
-# simply as "history".
+# performed by this routine is first-order. To start the filter, we use the
+# filtered position from the final slice of the previous interval. Each
+# telemetry channel has its own tracker history variable of the form
+# info(track_id) where "id" is the channel number. The extract routine sets the
+# tracker history equal to the final slice of the previous interval followed by
+# all the slices of this interval. In the routine, the current channel number's
+# history is referred to simply as "track".
 #
 proc Neurotracker_extract {} {
 	upvar #0 Neuroplayer_info info
 	upvar #0 Neuroplayer_config config
-	upvar #0 Neuroplayer_info(tracker_$info(channel_num)) history
+	upvar #0 Neuroplayer_info(track_$info(channel_num)) track
 
-	# Calculate the number of slices into which we should divide the playback
-	# interval for location tracking. If we see an error, set an error flag
-	# and print the error to the Neuroplayer text window, but don't abort.
+	# We multiply the tracker sample rate by the playback interval to obtain the
+	# number of slices we use for location tracking. We round the result to the
+	# nearest integer and use at least one slice.
 	set num_slices [expr $config(tracker_sample_rate) * $config(play_interval)]
 	if {$num_slices < 1.0} {
 		set num_slices 1
@@ -4071,9 +4101,9 @@ proc Neurotracker_extract {} {
 	# num_slices + 1 entries, because the history usually contains the final
 	# slice from the previous interval as the first entry.
 	if {$info(player_payload) < 1} {
-		set history [list]
+		set track [list]
 		for {set slice_num 0} {$slice_num <= $num_slices} {incr slice_num} {
-			lappend history "0.0 0.0 0.0 0.0 0.0 0.0 0.0"
+			lappend track "0.0 0.0 0.0 0.0 0.0 0.0 0.0"
 		}
 		return ""
 	}
@@ -4111,17 +4141,26 @@ proc Neurotracker_extract {} {
 		}
 	} 
 
-	
-	# If we don't have a signal, perhaps because of reception loss, or we have
-	# encountered an error, we leave the existing tracker history in place by
-	# simply exiting this routine now. This history will be used again for the
-	# current interval. If we have no history, we make a fake one. Each history
-	# entry contains raw x, y, and z, filtered x, y, and z and activity.
+	# Check that the final slice of an existing track contains seven numerical
+	# values. If it does not, discard the track.
+	if {[info exists track]} {
+		if {[catch {
+			scan [lindex $track end] %f%f%f%f%f%f%f \
+				x1 y1 z1 xx1 yy1 zz1 activity
+		} n] || ($n != 7)} {
+			unset track
+		}
+	}
+
+	# If we have no signal, reception is poor, or we encountered an error, we
+	# use the previous track for the current interval. If we have no track or it
+	# contains the wrong number of slices, we make one with zeros for the raw
+	# and filtered coordinates and activity.
 	if {($info(signal) == "0 0") || $lossy || $error_flag} {
-		if {![info exists history]} {
-			set history [list]
+		if {![info exists track] || ([llength $track] != $num_slices+1)} {
+			set track [list]
 			for {set slice_num 0} {$slice_num <= $num_slices} {incr slice_num} {
-				lappend history "0.0 0.0 0.0 0.0 0.0 0.0 0.0"
+				lappend track "0.0 0.0 0.0 0.0 0.0 0.0 0.0"
 			}
 		}
 		return ""
@@ -4130,29 +4169,24 @@ proc Neurotracker_extract {} {
 	# Split up the tracker result into a list delimited by line breaks.
 	set alt_result [split [string trim $alt_result] \n]
 	
-	# If a history exists for this channel, delete all but the final slice
-	# of the history. Otherwise, start the history with the coordinates 
-	# given in the first slice of this interval, and zero for activity. 
-	# We do not bother adding fake coil powers to the initializing slice
-	# because we will never refer to the coil powers in the last slice
-	# from the previous interval.
-	if {[info exists history]} {
-		set history [list [lindex $history end]]
+	# To start our filter, we use the filtered position from the last slice of
+	# the previous interval. We retain only this slice of the previous track. If
+	# we have no history for this channel, we use the raw position from the
+	# first slice of the current interval and zero for activity. We omit the
+	# coil powers because we never refer to them in the initial slice.
+	if {[info exists track]} {
+		set track [list [lindex $track end]]
 	} {
 		set first_position [lrange [lindex $alt_result 0] 0 2]
-		set history [list "$first_position $first_position 0.000"]
+		lassign $first_position xx1 yy1 zz1
+		set track [list "$first_position $first_position 0.000"]
 	}
 	
-	# To start our filter, we need the values of raw and filtered centroid 
-	# position from the slice before the first slice of this interval, which
-	# would be the last slice of the previous interval.
-	scan [lindex $history 0] %f%f%f%f%f%f x1 y1 z1 xx1 yy1 zz1
-	
 	# We generate the filtered centroid position with a single-pole recursive
-	# low-pass filter governed by a single constant a0, from which we derive
-	# a second constant b0 = 1 - a0. We obtain a0 from a look-up table using
-	# the ratio of the sample rate to the cut-off frequency, which we present
-	# to the user as filter_divisor.
+	# low-pass filter governed by a single constant a0, from which we derive a
+	# second constant b1 = 1 - a0. We obtain a0 from a look-up table using the
+	# ratio of the sample rate to the cut-off frequency, which we present to the
+	# user as filter_divisor.
 	set index [lsearch -index 0 $info(tracker_filter_database) \
 		$config(tracker_filter_divisor)]
 	set a0 [lindex $info(tracker_filter_database) $index 1]
@@ -4175,13 +4209,10 @@ proc Neurotracker_extract {} {
 			sqrt(($xx1-$xx0)*($xx1-$xx0) \
 			+ ($yy1-$yy0)*($yy1-$yy0) \
 			+ ($zz1-$zz0)*($zz1-$zz0))]]
-		lappend history "$x0 $y0 $z0\
+		lappend track "$x0 $y0 $z0\
 			$xx0 $yy0 $zz0\
 			$activity\
 			[lrange $slice 3 end]"
-		set x1 $x0
-		set y1 $y0
-		set z1 $z0
 		set xx1 $xx0
 		set yy1 $yy0
 		set zz1 $zz0
@@ -4189,7 +4220,7 @@ proc Neurotracker_extract {} {
 	
 	# In verbose mode, we print the unfiltered position and powers from the
 	# final tracker slice.
-	set final_slice [lindex $history end]
+	set final_slice [lindex $track end]
 	Neuroplayer_print "Tracker: [lrange $final_slice 0 2]\
 		[lrange $final_slice 7 end]" verbose
 	
@@ -4370,19 +4401,18 @@ proc Neurotracker_fresh_graphs {} {
 proc Neurotracker_plot {} {
 	upvar #0 Neuroplayer_info info
 	upvar #0 Neuroplayer_config config
-	upvar #0 Neuroplayer_info(tracker_$info(channel_num)) history
+	upvar #0 Neuroplayer_info(track_$info(channel_num)) track
 	global LWDAQ_Info	
 
 	# Abort if running in no-gui mode or window does not exist.
 	if {!$info(gui)} {return ""}
 	if {![winfo exists $info(tracker_window)]} {return ""}
 	
-	# Set colors and the source of the location values.
+	# Obtain the plot color for the current channel.
 	set color [Neuroplayer_color $info(channel_num)]
 	
-	# If the locations string is empty, we get the locations we want to plot from
-	# the history string. 
-	if {![info exists history]} {return ""}
+	# If we have no track for the current channel, we have nothing to plot.
+	if {![info exists track]} {return ""}
 	
 	# Find the range of x and y values we must cover.
 	scan $info(tracker_range) %f%f%f%f x_min x_max y_min y_max
@@ -4390,14 +4420,14 @@ proc Neurotracker_plot {} {
 	# Plot the path if requested.
 	if {$config(tracker_persistence) == "Path"} {
 		set xy ""
-		foreach p $history {append xy "[lindex $p 3] [lindex $p 4] "}
+		foreach p $track {append xy "[lindex $p 3] [lindex $p 4] "}
 		lwdaq_graph $xy $info(tracker_image) \
 			-y_min $y_min -y_max $y_max -x_min $x_min -x_max $x_max -color $color
 	}
 
 	# Make marks if requested.
 	if {$config(tracker_persistence) == "Mark"} {
-		foreach p $history {
+		foreach p $track {
 			set x [lindex $p 3]
 			set y [lindex $p 4]
 			set w $config(tracker_mark_cm)
@@ -4419,7 +4449,7 @@ proc Neurotracker_plot {} {
 	# Mark the coil powers.
 	if {$config(tracker_show_coils)} {
 		set num_detectors [expr [llength $config(tracker_coordinates)]/3]
-		set tracker_powers [lrange [lindex $history end] 7 end]
+		set tracker_powers [lrange [lindex $track end] 7 end]
 		set min_p 255
 		set max_p 0
 		foreach p $tracker_powers {
@@ -4453,9 +4483,9 @@ proc Neurotracker_plot {} {
 	}
 	
 	# Place a circle on the most recent position.
-	if {[llength $history] >= 1} {
-		set tracker_x [lindex $history end 3]
-		set tracker_y [lindex $history end 4]
+	if {[llength $track] >= 1} {
+		set tracker_x [lindex $track end 3]
+		set tracker_y [lindex $track end 4]
 		set x [expr round( \
 			1.0*$info(tracker_width)*($tracker_x-$x_min)/($x_max-$x_min))]
 		set y [expr round($info(tracker_height) \
@@ -4503,7 +4533,7 @@ proc Neurotracker_clear {} {
 
 	set names [array names info]
 	foreach a $names {
-		if {[string match "tracker_history_*" $a]} {
+		if {[regexp {^track_[0-9]+$} $a]} {
 			unset info($a)
 		}
 	}
@@ -4749,15 +4779,16 @@ proc Neuroexporter_set_start {where {report 1}} {
 	# Determine the time with respect to the beginning of the archive at which
 	# we want to begin our export. We round to the nearest second. The Interval
 	# command has us begin at the start of the current interval. This time is
-	# saved in play_time_copy. The Step command takes us to the end of the
-	# current interval. The Archive command, or any other command, takes us back
-	# to the start of the archive.
+	# saved in play_time. The Step command takes us to the end of the current
+	# interval using the play interval length, which is stored in play_interval.
+	# The Archive command, or any other command, takes us back to the start of
+	# the archive.
 	switch $where {
 		"Interval" {
 			set st [expr round($config(play_time))]
 		}
 		"Step" {
-			set st [expr round($config(play_time) + $info(play_interval_copy))]
+			set st [expr round($config(play_time) + $config(play_interval))]
 		}
 		default {
 			set st "0"
@@ -4782,10 +4813,10 @@ proc Neuroexporter_set_start {where {report 1}} {
 }
 
 #
-# Neuroplayer_autofill fills the channel select field with the Neuroplayer's
-# best guess as to all the channels that are active in the most recently-played
-# interval. We report the outcome of the autofill to the export panel and the
-# main Neuroplayer window.
+# Neuroplayer_autofill fills the channel select field with the channel number
+# and nominal sample rate of each channel whose status is "Okay". If there are
+# no such channels, we set the field to "*" and print a warning in the
+# Neuroplayer text window and in the Exporter Panel if it is open.
 #
 proc Neuroplayer_autofill {} {
 	upvar #0 Neuroplayer_info info
@@ -4829,22 +4860,6 @@ proc Neuroexporter_edf_read {} {
 	}
 	set config(channel_selector) $s
 	Neuroexporter_edf_setup
-	return $fn
-}
-
-#
-# Neuroexporter_edf_rewrite rewrites the EDF headers of one or more EDF files.
-# All entries in the EDF files will be re-written except for the date, time, and
-# the signal names. We use this routine to select one or more files and re-write
-# the description of the signals.
-#
-proc Neuroexporter_edf_rewrite {} {
-	upvar #0 Neuroplayer_info info
-	upvar #0 Neuroplayer_config config
-
-	set fnl [LWDAQ_get_file_name 1]
-	if {$fn == ""} {return ""}
-
 	return $fn
 }
 
@@ -5864,8 +5879,8 @@ proc Neuroexporter_export {{cmd "Start"}} {
 			# filter_divisor in the Tracker Panel is 1, which is the default,
 			# the filtered position will be the same as the original position.
 			if {$config(export_centroid) || $config(export_powers)} {
-				upvar #0 Neuroplayer_info(tracker_$info(channel_num)) history
-				if {![info exists history]} {
+				upvar #0 Neuroplayer_info(track_$info(channel_num)) track
+				if {![info exists track]} {
 					LWDAQ_print $t "ERROR: No tracker history to export,\
 						make sure alt_calculate is set."
 					return ""
@@ -5880,7 +5895,7 @@ proc Neuroexporter_export {{cmd "Start"}} {
 			
 				if {$config(export_format) == "TXT"} {
 					set export_string ""
-					foreach slice [lrange $history 1 end] {
+					foreach slice [lrange $track 1 end] {
 						if {$config(export_centroid)} {
 							foreach p [lrange $slice 3 5] {
 								append export_string "[format %.1f $p] "
@@ -5897,7 +5912,7 @@ proc Neuroexporter_export {{cmd "Start"}} {
 					close $f
 				} elseif {$config(export_format) == "BIN"} {
 					set export_bytes ""
-					foreach slice [lrange $history 1 end] {
+					foreach slice [lrange $track 1 end] {
 						if {$config(export_centroid)} {
 							foreach v [lrange $slice 3 5] {
 								if {![string is double -strict $v]} {set v 0.0}
@@ -5931,8 +5946,8 @@ proc Neuroexporter_export {{cmd "Start"}} {
 			# into the integer range 0-65535 before passing to our EDF append
 			# routine.
 			if {$config(export_activity)} {
-				upvar #0 Neuroplayer_info(tracker_$info(channel_num)) history
-				if {![info exists history]} {
+				upvar #0 Neuroplayer_info(track_$info(channel_num)) track
+				if {![info exists track]} {
 					LWDAQ_print $t "ERROR: No tracker history to export,\
 						make sure alt_calculate is set."
 					return ""
@@ -5947,7 +5962,7 @@ proc Neuroexporter_export {{cmd "Start"}} {
 			
 				if {$config(export_format) == "TXT"} {
 					set export_string ""
-					foreach slice [lrange $history 1 end] {
+					foreach slice [lrange $track 1 end] {
 						set v [lindex $slice 6]
 						if {![string is double -strict $v]} {
 							set v 0.0
@@ -5959,7 +5974,7 @@ proc Neuroexporter_export {{cmd "Start"}} {
 					close $f
 				} elseif {$config(export_format) == "BIN"} {
 					set export_bytes ""
-					foreach slice [lrange $history 1 end] {
+					foreach slice [lrange $track 1 end] {
 						set v [lindex $slice 6]
 						if {![string is double -strict $v]} {
 							set v 0.0
@@ -5979,7 +5994,7 @@ proc Neuroexporter_export {{cmd "Start"}} {
 					} 
 					set values [list]
 					set test [list]
-					foreach slice [lrange $history 1 end] {
+					foreach slice [lrange $track 1 end] {
 						set v [lindex $slice 6]
 						lappend test $v
 						if {![string is double -strict $v]} {
@@ -7774,8 +7789,9 @@ proc Neuroplayer_play {{command ""}} {
 		}
 	}
 	
-	# If the activity or calibration panels are open, we change channel alerts to
-	# "None" for channels that are not active.
+	# If the activity or calibration panels are open, we set the status of
+	# previously active channels displayed in these panels to "Off" when they
+	# are no longer active.
 	if {[winfo exists $info(window)\.activity]} {
 		foreach id $info(activity_selected) {
 			if {[set info(status_$id)] != "None"} {
@@ -7893,7 +7909,7 @@ proc Neuroplayer_play {{command ""}} {
 		
 		if {$config(alt_calculate) || [winfo exists $info(tracker_window)]} {
 			Neurotracker_extract
-			set info(tracker_slices) [lrange $info(tracker_$info(channel_num)) 1 end]
+			set info(tracker_slices) [lrange $info(track_$info(channel_num)) 1 end]
 		} {
 			set info(tracker_slices) [list "0 0 0 0 0 0 0"]
 		}
