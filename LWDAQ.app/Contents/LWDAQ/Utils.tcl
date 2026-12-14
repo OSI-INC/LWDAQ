@@ -1843,16 +1843,16 @@ proc LWDAQ_proc_list {{proc_name "LWDAQ_*"} {file_name ""} } {
 }
 
 #
-# LWDAQ_proc_description returns a list of procedure descriptions, such as this
-# one, as exctracted from the TclTk script that defines the procedure. If there
-# are procedures in the script that match the proc_name parameter, but do not
-# have their own descriptions, the routine returns an empty element in its list.
-# The script must indicate the description by quoting the procedure name after
-# "# " on a new line. If you pass keep_breaks=1, the procedure will retain the
-# original line breaks, which can be useful for printing directly to the Tcl
-# console.
+# LWDAQ_proc_description extracts the descriptions of procedures whose names
+# match proc_name. A description begins with "# " followed by the procedure name
+# and a space. We remove the "# " from the start of each line and preserve the
+# line breaks and indentation. A line containing only a pound sign gives us an
+# empty line. We return a single description if we have one match, a list of
+# descriptions if we have several matches, and an empty string if we have no
+# matches. For a procedure without a description we return "No description
+# available."
 #
-proc LWDAQ_proc_description {{proc_name "LWDAQ_*"} {file_name ""} {keep_breaks 0} } {
+proc LWDAQ_proc_description {{proc_name "LWDAQ_*"} {file_name ""}} {
 	if {$file_name == ""} {
 		set file_name [LWDAQ_get_file_name]
 		if {$file_name == ""} {return}
@@ -1864,16 +1864,18 @@ proc LWDAQ_proc_description {{proc_name "LWDAQ_*"} {file_name ""} {keep_breaks 0
 		set d "No description available."
 		while {[gets $f line] >= 0} {
 			if {[string match "# $p *" $line]} {
-				set d $line
+				set d [string range $line 2 end]
 				while {[gets $f line] >= 0} {
-					if {[string match "# *" $line]} {
-						if {$keep_breaks == 1} {append d "\n"} {append d " "}
-						append d "$line"
+					if {[regexp {^#\s*$} $line]} {
+						append d "\n"
+					} elseif {[string match "# *" $line]} {
+						append d "\n" [string range $line 2 end]
+					} elseif {[string match "#\t*" $line]} {
+						append d "\n" [string range $line 1 end]
 					} {
 						break
 					}
 				}
-				set d [string map {"# " ""} $d]
 			}
 		}
 		lappend description [string trim $d]
@@ -2034,7 +2036,10 @@ proc help { {pattern ""} {option "none"}} {
 		return
 	}
 
-	foreach f $LWDAQ_Info(scripts)  {
+
+	set scripts [concat $LWDAQ_Info(scripts) \
+		[LWDAQ_find_files $LWDAQ_Info(tools_dir) *.tcl]]
+	foreach f $scripts {
 		set names [LWDAQ_proc_list $pattern $f]
 		if {[llength $names] > 0} {
 			puts ""
@@ -2042,8 +2047,8 @@ proc help { {pattern ""} {option "none"}} {
 			puts ""
 			foreach n $names {
 				puts [LWDAQ_proc_declaration $n $f]
-				puts
-				puts [LWDAQ_proc_description $n $f 1]
+				puts ""
+				puts [LWDAQ_proc_description $n $f]
 				puts ""
 				if {$option == "definition"} {
 					puts [LWDAQ_proc_definition $n $f]
@@ -2061,6 +2066,26 @@ proc help { {pattern ""} {option "none"}} {
 #
 proc man { {pattern ""} {option "none"} } {
 	help $pattern $option
+}
+
+#
+# LWDAQ_html_description converts a procedure description into HTML. We
+# separate paragraphs with one or more empty lines. If the first line of a
+# paragraph begins with a space or tab, we assume the paragraph contains
+# preformatted text and enclose it in pre tags. Otherwise, we enclose the
+# paragraph in p tags.
+#
+proc LWDAQ_html_description {description} {
+	set blocks [list]
+	foreach p [regexp -all -inline {[^\n]+(?:\n[^\n]+)*} $description] {
+		set p [string map {& &amp; < &lt; > &gt;} $p]
+		if {[regexp {^[ \t]} $p]} {
+			lappend blocks "<pre>$p</pre>"
+		} {
+			lappend blocks "<p>$p</p>"
+		}
+	}
+	return [join $blocks "\n\n"]
 }
 
 #
@@ -2439,7 +2464,8 @@ proc LWDAQ_command_reference { {file_name ""} } {
 				puts $ref_file ""
 				puts $ref_file "<pre>[LWDAQ_proc_declaration $sc $f]</pre>"
 				puts $ref_file ""
-				puts $ref_file "<p>[LWDAQ_proc_description $sc $f]</p>"
+				set description [LWDAQ_proc_description $sc $f]
+				puts $ref_file [LWDAQ_html_description $description]
 				puts $ref_file ""
 			}
 			continue
@@ -2545,7 +2571,8 @@ proc LWDAQ_tool_reference {{toolfile ""}} {
 	foreach {s} $proc_list {
 		puts $f "<h3 id=\"$s\">$s</h3>"
 		puts $f "<pre>[LWDAQ_proc_declaration $s $toolfile]</pre>"
-		puts $f "<p>[LWDAQ_proc_description $s $toolfile]</p>"
+		set description [LWDAQ_proc_description $s $toolfile]
+		puts $f [LWDAQ_html_description $description]
 		puts $f ""
 	}
 	close $f
