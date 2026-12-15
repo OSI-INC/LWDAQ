@@ -3424,14 +3424,17 @@ proc Neuroclassifier_processing {characteristics} {
 		if {$index >= 0} {
 			set event [lindex $info(classifier_events) $index]
 
-			# Reprocessing preserves the assigned type. A newly added event
-			# becomes Unknown when we obtain its baseline power and metrics.
+			# Reprocessing preserves the archive, time, channel, and assigned
+			# type. A newly added event becomes Unknown when we obtain its
+			# baseline power and metrics.
 			set type_index [expr $info(sii)+$info(cto)]
 			set added [expr {[lindex $event $type_index] == "Added"}]
 			if {$added || $reprocessing} {
 				set event [concat [lrange $event 0 $type_index] \
 					[lrange $idc $info(cbo) end]]
 				if {$added} {lset event $type_index Unknown}
+				# Keep each event on one line in the display and saved library.
+				regsub -all {\r\n?|\n} $event " " event
 				Neuroclassifier_replace $index $event
 			}
 			Neuroclassifier_highlight $index lightgreen
@@ -3554,6 +3557,14 @@ proc Neuroclassifier_processing {characteristics} {
 proc Neuroclassifier_reprocess {{index 0}} {
 	upvar #0 Neuroplayer_config config
 	upvar #0 Neuroplayer_info info
+
+	# Refuse to start without disturbing ordinary playback. If processing
+	# is disabled during a run, stop before jumping to the next event.
+	if {!$config(enable_processing)} {
+		if {[info exists info(reprocessing_event_list)]} {Neuroclassifier_stop}
+		Neuroplayer_print "ERROR: Cannot reprocess events with processing disabled."
+		return ""
+	}
 
 	if {$index == 0} {
 		if {[info exists info(reprocessing_event_list)]} {return ""}
@@ -9300,8 +9311,8 @@ proc Neuroplayer_open {} {
 		LWDAQ_post "LWDAQ_run_tool Stimulator"
 	}
 	pack $f.stimb -side left -expand yes
-	button $f.tmb -text "Manager" -command {
-		LWDAQ_post "LWDAQ_run_tool Telemetry_Manager"
+	button $f.tmb -text "Telemaster" -command {
+		LWDAQ_post "LWDAQ_run_tool Telemaster"
 	}
 	pack $f.tmb -side left -expand yes
 	button $f.conf -text "Configure" -command "Neuroplayer_configure"
