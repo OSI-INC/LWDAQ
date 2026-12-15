@@ -1382,9 +1382,8 @@ proc LWDAQ_get_dir_name { {initialdir ""} } {
 # an output file. The browser allows the user to select an existing directory in
 # the file system, and to type in a name for the file within that directory. If
 # the "name" parameter is set when this procedure is called, the value of "name"
-# will be the default file name in the browser window. The routine returns the 
-# name of the file that was written to. An empty string indicates that no file
-# was written.
+# will be the default file name in the browser window. The routine returns the
+# chosen file name. An empty string indicates that no file was chosen.
 #
 proc LWDAQ_put_file_name {{name ""}} {
 	global LWDAQ_Info
