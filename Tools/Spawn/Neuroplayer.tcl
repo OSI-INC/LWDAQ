@@ -552,6 +552,8 @@ proc Neuroplayer_init {} {
 # The Event Classifier default settings. 
 #
 	set info(classifier_window) $info(window)\.classifier
+	set info(classifier_events) [list]
+	set info(classifier_continue) 0
 	set config(classifier_types) ""
 	set config(classifier_metrics) ""
 	set info(classifier_metrics_saved) ""
@@ -565,6 +567,13 @@ proc Neuroplayer_init {} {
 	set info(handler_script) ""
 	set config(classifier_library) ""
 	set config(classifier_escope) "0"
+#
+# Signal identifier index in a reference event, and offsets of the event
+# type and baseline power from the signal identifier.
+#
+	set info(sii) 2
+	set info(cto) 1
+	set info(cbo) 2
 #
 # Neurotracker panel configuration.
 #
@@ -2582,23 +2591,11 @@ proc Neuroclassifier_open {} {
 	upvar #0 Neuroplayer_info info
 	upvar #0 Neuroplayer_config config
 
+	if {!$info(gui)} {return ""}
+
 	# Size of the map and its points.
 	set info(classifier_map_size) 450
 	set info(classifier_point_size) 10
-	
-	# Some internal variables.
-	set info(classifier_index) 0
-	set info(classifier_continue) 0
-	catch {unset info(reprocessing_event_list)}
-
-	# Signal identifier index in a reference event.
-	set info(sii) 2 
-	
-	# Event type location, offset from signal identifier.
-	set info(cto) 1 
-
-	# Baseline power location, offset from signal identifier.
-	set info(cbo) 2 
 
 	# Open the classifier window.
 	set w $info(classifier_window)
@@ -2679,7 +2676,7 @@ proc Neuroclassifier_open {} {
 	pack $w.data.events -side left -expand yes -fill both
 	
 	set t [LWDAQ_text_widget $w.data.events 50 10 1 1]
-	LWDAQ_enable_text_undo $t
+	$t configure -state disabled
 	$t tag configure jumpbutton -background green
 	$t tag configure changebutton -background orange
 	$t tag bind "jumpbutton changebutton" <Enter> {%W configure -cursor arrow} 
@@ -2690,7 +2687,7 @@ proc Neuroclassifier_open {} {
 	pack $w.controls3 -side top -fill x
 	set info(classifier_enable_metric_frame) $w.controls3
 
-	Neuroclassifier_display ""
+	Neuroclassifier_refresh
 	return ""
 }
 
@@ -2763,7 +2760,8 @@ proc Neuroclassifier_plot {tag event} {
 		set point [$c create rectangle $x $y \
 			[expr $x+$pointsize] [expr $y+$pointsize] \
 			-fill $color -tag "event $tag"]
-		$c bind $tag <Button> [list LWDAQ_post [list Neuroclassifier_jump $event]]
+		set key [lrange $event 0 $info(sii)]
+		$c bind $tag <Button> [list LWDAQ_post [list Neuroclassifier_jump $key]]
 	} {
 		# For displayed events, we plot a white point and we leave
 		# it to the classifier processing routine to delete all
@@ -2787,150 +2785,177 @@ proc Neuroclassifier_plot {tag event} {
 }
 
 #
-# Neuroclassifier_event takes the file name, file time, and channel 
-# number of an event and looks for it in the Classifier text window. 
-# It returns the event as it appears in the text window, or returns 
-# the event it was passed otherwise.
+# Neuroclassifier_find returns the zero-based index of the first library event
+# with the specified archive, play time, and channel, or -1 if there is no match.
+# Compare the fields separately so that channel 1 does not match channel 10.
+#
+proc Neuroclassifier_find {event} {
+	upvar #0 Neuroplayer_info info
+
+	lassign $event fn pt id
+	set index 0
+	foreach reference $info(classifier_events) {
+		if {([lindex $reference 0] eq $fn) && ([lindex $reference 1] == $pt) \
+				&& ([lindex $reference 2] == $id)} {
+			return $index
+		}
+		incr index
+	}
+	return -1
+}
+
+#
+# Neuroclassifier_event returns the current library event if we can find it,
+# or the event we were passed otherwise.
 #
 proc Neuroclassifier_event {event} {
-	upvar #0 Neuroplayer_config config
 	upvar #0 Neuroplayer_info info
 
-	if {![winfo exists $info(classifier_window)]} {return ""}
-	set t $info(classifier_text)
-	set index [$t search [lrange $event 0 $info(sii)] 1.0]
-	if {$index != ""} {
-		set event [$t get "$index" "$index lineend"]
-	}
-	return $event
+	set index [Neuroclassifier_find $event]
+	if {$index < 0} {return $event}
+	return [lindex $info(classifier_events) $index]
 }
 
 #
-# Neuroclassifier_select hilites an event in the text window.
+# Neuroclassifier_highlight adds a highlight to one line of the event display.
+# Text lines and map tags start at one, while the library starts at zero.
+#
+proc Neuroclassifier_highlight {index color} {
+	upvar #0 Neuroplayer_info info
+
+	if {($index < 0) || ![winfo exists $info(classifier_window)]} {return ""}
+	set t $info(classifier_text)
+	set line [expr $index + 1]
+	$t tag add hilite $line.0 $line.end
+	$t tag configure hilite -background $color
+	$t tag lower hilite
+	$t see $line.0
+	return $line.0
+}
+
+#
+# Neuroclassifier_select removes the previous highlights and selects one event.
 #
 proc Neuroclassifier_select {event} {
-	upvar #0 Neuroplayer_config config
 	upvar #0 Neuroplayer_info info
 
 	if {![winfo exists $info(classifier_window)]} {return ""}
-
-	# We remove any hilites in the text window.
-	set t $info(classifier_text)
-	$t tag delete hilite
-
-	# We locate the most up to date form of the event in the
-	# text window. If we can't find the event in the text window,
-	# we abort.
-	set index [$t search [lrange $event 0 $info(sii)] 1.0]
-	if {$index != ""} {
-		set event [$t get "$index" "$index lineend"]
-	} {
-		Neuroplayer_print "ERROR: Cannot find event \"[lrange $event 0 2]\"."
-		return ""
-	}
-
-	# We hilite the event and move it into the visible area of the
-	# text window.
-	$t tag add hilite "$index" "$index lineend"
-	$t tag configure hilite -background lightgreen
-	$t see $index
-	
-	# Return the event line index.
-	return "$index"
+	$info(classifier_text) tag delete hilite
+	return [Neuroclassifier_highlight [Neuroclassifier_find $event] lightgreen]
 }
 
 #
-# Neuroclassifier_jump jumps to an event. It selects the event in the Classifier
-# window. If the isolate events flag is set, the routine sets the event's
-# channel selector string to a list of channels generated by adding each of the
-# values in the event scope list to the telemetry channel chosen as the source
-# identifier for the event. It calls the Neuroplayer's jump routine to navigate
-# to the event.
+# Neuroclassifier_jump looks up the entire event when we click on a jump button
+# or a map point. This gives us the latest type, baseline power, and metrics.
+# Apply the event scope to the jump, but print the original library event.
 #
-proc Neuroclassifier_jump {event} {
+proc Neuroclassifier_jump {event {verbose 1}} {
 	upvar #0 Neuroplayer_config config
 	upvar #0 Neuroplayer_info info
 
-	if {![winfo exists $info(classifier_window)]} {return ""}
-
+	set index [Neuroclassifier_find $event]
+	if {$index < 0} {
+		Neuroplayer_print "ERROR: Cannot find event \"[lrange $event 0 $info(sii)]\"."
+		return ""
+	}
+	set event [lindex $info(classifier_events) $index]
 	Neuroclassifier_select $event
+	set jump $event
 	if {$config(isolate_events)} {
 		set id [lindex $event 2]
 		set clist ""
 		foreach offset $config(classifier_escope) {
 			lappend clist [expr $id + $offset]
 		}
-		lset event 2 $clist
+		lset jump 2 $clist
 	}
-	Neuroplayer_jump $event 0
+	set result [Neuroplayer_jump $jump 0]
+	if {$verbose && ![LWDAQ_is_error_result $result]} {
+		Neuroplayer_print_event $event
+	}
 	return ""
 }
 
 #
-# Neuroclassifier_change finds an event in the text window
-# and changes its event type. It then re-plots the event in the map.
+# Neuroclassifier_draw writes one row of the read-only display and plots its
+# point. Bind the buttons to the event identifier so that they remain valid
+# when we replace the type or metrics. Allow editing only while writing the row.
+#
+proc Neuroclassifier_draw {index} {
+	upvar #0 Neuroplayer_info info
+
+	if {![winfo exists $info(classifier_window)]} {return ""}
+	set t $info(classifier_text)
+	set event [lindex $info(classifier_events) $index]
+	set key [lrange $event 0 $info(sii)]
+	set line [expr $index + 1]
+	$t tag bind event_$line <Button> [list LWDAQ_post [list Neuroclassifier_jump $key]]
+	$t tag bind type_$line <Button> [list LWDAQ_post [list Neuroclassifier_change $key]]
+	$t configure -state normal
+	try {
+		# Deleting Tk's final, empty line would remove the preceding newline.
+		if {[$t compare $line.0 < end-1c]} {
+			$t delete $line.0 [expr $line + 1].0
+		}
+		$t insert $line.0 " " {} "<J>" "event_$line jumpbutton" \
+			"<C>" "type_$line changebutton" " $event\n" {}
+	} finally {
+		$t configure -state disabled
+	}
+	if {[lindex $event [expr $info(sii)+$info(cto)]] != "Added"} {
+		Neuroclassifier_plot event_$line $event
+	}
+	return ""
+}
+
+#
+# Neuroclassifier_replace updates the library and, if present, its display.
+#
+proc Neuroclassifier_replace {index event} {
+	upvar #0 Neuroplayer_info info
+
+	lset info(classifier_events) $index $event
+	Neuroclassifier_draw $index
+	return ""
+}
+
+#
+# Neuroclassifier_change cycles through the event types and Unknown.
 #
 proc Neuroclassifier_change {event} {
 	upvar #0 Neuroplayer_config config
 	upvar #0 Neuroplayer_info info
 
-	if {![winfo exists $info(classifier_window)]} {return ""}
-
-	# Find the event in the text window.
-	set t $info(classifier_text)
-	set index [$t search [lrange $event 0 $info(sii)] 1.0]
-	
-	if {$index != ""} {
-		# Extract the event, delete the line, change the type
-		# and insert the new event string into the text window.
-		set event [$t get "$index" "$index lineend"]
-		$t delete "$index" "$index lineend"
-		set type [lindex $event [expr $info(sii)+$info(cto)]]
-		set type_index [lsearch "$config(classifier_types) Unknown black" $type]
-		if {$type_index > 1} {
-			lset event [expr $info(sii)+$info(cto)]\
-				[lindex "$config(classifier_types) Unknown black" $type_index-2]
-		} {
-			lset event [expr $info(sii)+$info(cto)]\
-				[lindex "$config(classifier_types) Unknown black" end-1]
-		}
-		$t insert $index $event
-
-		# Hilite the event in the text window.
-		Neuroclassifier_select $event
-
-		# We obtain the event's index from the tag on its <J> button and use the
-		# index to re-plot the event in its new color.
-		set go_index [lindex [split $index .] 0]\.1
-		set tags [$t tag names $go_index]
-		if {[regexp {event_([0-9]+)} $tags tag event_index]} {
-			Neuroclassifier_plot event_$event_index $event
-		} 
-	} {
+	set index [Neuroclassifier_find $event]
+	if {$index < 0} {
 		Neuroplayer_print "ERROR: Cannot find event \"[lrange $event 0 $info(sii)]\"."
+		return ""
 	}
+	set event [lindex $info(classifier_events) $index]
+	set type [lindex $event [expr $info(sii)+$info(cto)]]
+	set types "$config(classifier_types) Unknown black"
+	set type_index [lsearch -exact $types $type]
+	if {$type_index > 1} {
+		lset event [expr $info(sii)+$info(cto)] [lindex $types $type_index-2]
+	} {
+		lset event [expr $info(sii)+$info(cto)] [lindex $types end-1]
+	}
+	Neuroclassifier_replace $index $event
+	Neuroclassifier_select $event
 	return ""
 }
 
 #
-# Neuroclassifier_add adds an event to the event list. If the event
-# is empty, the routine composes the event from the displayed play
-# interval, and so adds the displayed interval to the event list. In
-# doing so, the routine also jumps to the interval so as to set the
-# characteristics of the event. The index we pass to the routine tells 
-# it how to tag the buttons in the event line.
+# Neuroclassifier_add appends an event to the library. If no event is supplied,
+# compose one from the displayed play interval and jump to the interval to
+# obtain its characteristics. The library now determines the display index.
 #
 proc Neuroclassifier_add {{index ""} {event ""}} {
 	upvar #0 Neuroplayer_config config
 	upvar #0 Neuroplayer_info info
 
-	if {![winfo exists $info(classifier_window)]} {return ""}
-
-	if {$index == ""} {
-		set index $info(classifier_index)
-		incr info(classifier_index)
-	}
 	if {$event == ""} {
+		if {![winfo exists $info(classifier_window)]} {return ""}
 		if {[string trim $config(channel_selector)] == "*"} {
 			if {$info(window) == ""} {raise "."} {raise $info(window)}
 			Neuroplayer_print "ERROR: All event channel numbers must be\
@@ -2945,27 +2970,39 @@ proc Neuroclassifier_add {{index ""} {event ""}} {
 		}
 		set id [lindex [split [lindex $config(channel_selector) 0] :] 0]
 		set event "[file tail $config(play_file)] $info(play_time_copy) $id Added"
+		# A second copy would never acquire its metrics, because lookup by
+		# archive, time, and channel would always find the first copy.
+		if {[Neuroclassifier_find $event] >= 0} {
+			Neuroclassifier_select $event
+			Neuroplayer_print "WARNING: Event [lrange $event 0 $info(sii)] already in library."
+			return ""
+		}
 		set jump 1
 	} {
 		set jump 0
 	}
-	
-	set t $info(classifier_text)
-	$t insert end " "
-	$t tag bind event_$index <Button> [list LWDAQ_post \
-		[list Neuroclassifier_jump $event]]
-	$t insert end "<J>" "event_$index jumpbutton"
-	$t tag bind type_$index <Button> [list LWDAQ_post \
-		[list Neuroclassifier_change $event]]
-	$t insert end "<C>" "type_$index changebutton"
-	$t insert end " $event\n"
-	$t see end
-	
-	if {$jump} {
-		LWDAQ_post [list Neuroclassifier_jump $event]
-	}
 
+	set index [llength $info(classifier_events)]
+	lappend info(classifier_events) $event
+	Neuroclassifier_draw $index
+	if {$jump} {
+		LWDAQ_post [list Neuroclassifier_jump [lrange $event 0 $info(sii)] 0]
+	}
 	return ""
+}
+
+#
+# Neuroclassifier_metric_enabled initializes the enable flag for a new metric
+# even when no checkbutton has been created. Preserve any existing selection.
+#
+proc Neuroclassifier_metric_enabled {metric} {
+	upvar #0 Neuroplayer_info info
+
+	set mlc [string tolower $metric]
+	if {![info exists info(metric_enable_$mlc)]} {
+		set info(metric_enable_$mlc) 1
+	}
+	return $info(metric_enable_$mlc)
 }
 
 #
@@ -3010,9 +3047,7 @@ proc Neuroclassifier_metric_display {} {
 			pack $f.title -side left -expand yes
 			foreach m $config(classifier_metrics) {
 				set mlc [string tolower $m]
-				if {![info exists info(metric_enable_$mlc)]} {
-					set info(metric_enable_$mlc) 1
-				}
+				Neuroclassifier_metric_enabled $m
 				checkbutton $f.$mlc \
 					-variable Neuroplayer_info(metric_enable_$mlc) \
 					-text $m
@@ -3025,21 +3060,43 @@ proc Neuroclassifier_metric_display {} {
 }
 
 #
-# Neuroclassifier_display writes an entire event list to 
-# the classifier text window and plots the events on the map.
+# Neuroclassifier_event_list returns the library, one event per list element.
 #
-proc Neuroclassifier_display {event_list} {
-	upvar #0 Neuroplayer_config config
+proc Neuroclassifier_event_list {} {
 	upvar #0 Neuroplayer_info info
 
-	if {![winfo exists $info(classifier_window)]} {return ""}
+	return $info(classifier_events)
+}
 
-	# Clear the text window and map.
+#
+# Neuroclassifier_display installs a complete event list. The library remains
+# available even if the window is closed or the display is interrupted.
+#
+proc Neuroclassifier_display {event_list} {
+	upvar #0 Neuroplayer_info info
+
+	set info(classifier_events) $event_list
+	return [Neuroclassifier_refresh]
+}
+
+#
+# Neuroclassifier_refresh redraws the event list and map from the library.
+#
+proc Neuroclassifier_refresh {} {
+	upvar #0 Neuroplayer_info info
+
+	set num_events [llength $info(classifier_events)]
+	if {![winfo exists $info(classifier_window)]} {return $num_events}
+
+	# Clear the text window and map. Set up the metric menus before plotting.
 	set t $info(classifier_text)
 	set c $info(classifier_map)
+	$t configure -state normal
 	$t delete 1.0 end
-	$c delete event
-	
+	$t configure -state disabled
+	$c delete all
+	Neuroclassifier_metric_display
+
 	# Plot grid lines in map.
 	set b [expr round([LWDAQ_get_lwdaq_config display_zoom]*$info(classifier_map_size))]
 	set s [expr $b * 0.1]
@@ -3050,77 +3107,20 @@ proc Neuroclassifier_display {event_list} {
 	$c create line 0.0 $b $b $b -fill gray
 	$c create line $b 0.0 $b $b -fill gray
 	
-	# Print and plot the events in turn.
-	set info(classifier_index) 1
+	# Check for the user pressing Stop or closing the window as we draw.
 	set info(classifier_display_control) "Run"
-	foreach event $event_list {
-		# Add the event to the library and plot it. Catch errors, which
-		# will arise when we read the wrong file for an event list.
-		if {[catch {
-			Neuroclassifier_add $info(classifier_index) $event
-			Neuroclassifier_plot event_$info(classifier_index) $event
-			incr info(classifier_index)
-		} error_message]} {
-			Neuroplayer_print "ERROR: Bad event \"$event\"."
-			return ""
-		}
-		
-		# Check for user pressing Stop.
+	for {set index 0} {$index < $num_events} {incr index} {
+		Neuroclassifier_draw $index
 		LWDAQ_support
-		if {$info(classifier_display_control) != "Run"} {
+		if {![winfo exists $info(classifier_window)] \
+				|| ($info(classifier_display_control) != "Run")} {
 			return ""
 		}
 	}
-	
-	# Set up the metric enable buttons and the metric selection menus.
-	Neuroclassifier_metric_display
-	
-	# Display the number of reference events in the classification
-	# label.
-	set num_events [llength $event_list]
+
 	$info(classification_label) configure \
 		-text "$num_events Events" -fg white -bg black
-
-	# Return the number of events displayed.
 	return $num_events
-}
-
-#
-# Neuroclassifier_event_list extracts an event list from the text window.
-#
-proc Neuroclassifier_event_list {} {
-	upvar #0 Neuroplayer_info info
-	upvar #0 Neuroplayer_config config
-
-	set t $info(classifier_text)
-	set contents [split [string trim [$t get 1.0 end]] \n]
-	set event_list ""
-	foreach event $contents {
-		while {([llength $event] > 0) \
-				&& ![string match -nocase "*.ndf" [lindex $event 0]]} {
-			set event [lrange $event 1 end]
-		}
-		if {([llength $event] >= $info(sii)+$info(cbo))} {
-			lappend event_list $event
-		}
-	}
-	return $event_list
-}
-
-#
-# Neuroclassifier_refresh extracts the event list from the text window and calls
-# Neuroclassifier_display to re-write the text window and re-plot the map. It
-# returns the number of events in the list.
-#
-proc Neuroclassifier_refresh {} {
-	upvar #0 Neuroplayer_config config
-	upvar #0 Neuroplayer_info info
-
-	if {![winfo exists $info(classifier_window)]} {return ""}
-
-	set event_list [Neuroclassifier_event_list]
-	Neuroclassifier_display $event_list
-	return [llength $event_list]
 }
 
 #
@@ -3149,8 +3149,7 @@ proc Neuroclassifier_classify {metrics setup} {
 	set index [expr $info(sii)+$info(cbo)+1]
 	set index_list ""
 	foreach m $config(classifier_metrics) {
-		set mlc [string tolower $m]
-		if {$info(metric_enable_$mlc)} {lappend index_list $index}
+		if {[Neuroclassifier_metric_enabled $m]} {lappend index_list $index}
 		incr index
 	}
 	
@@ -3264,51 +3263,32 @@ proc Neuroclassifier_processing {characteristics} {
 	$c delete displayed
 	$t tag delete hilite
 
-	# We search for each interval in turn, looking through the text window.
-	# Thus we have idc as the characteristics of each particular interval 
-	# taken from the list idcs that we constructed above.
+	# Look up each channel's interval in the reference library.
 	foreach idc $idcs {
-
-		# Extract the signal idenfier and look for the event in the library.
 		set id [lindex $idc 0]
-		set index [$t search "$fn $pt $id" 1.0]
-	
+		set index [Neuroclassifier_find [list $fn $pt $id]]
+
 		# Obtain the threshold metric index, the sign of which tells us if our
 		# metric threshold will be an upper or lower bound, and obtain the
 		# threshold metric value from the event metrics using the ineex.
 		set tmi $config(classifier_tmi)
 		set tmv [lindex $idc [expr $info(cbo)+abs($tmi)]]
 
-		if {$index != ""} {
-			# Get the library event from the text window.
-			set event [$t get "$index" "$index lineend"]
-			
-			# If we are re-processing the library, we will replace the
-			# old baseline power and metrics with the displayed values.
-			if {[info exists info(reprocessing_event_list)]} {
-				set event "[lrange $event 0 [expr $info(sii)+$info(cto)]]\
-					[lrange $idc $info(cbo) end]"
-				$t delete "$index" "$index lineend"
-				$t insert $index $event
-			}
-			
-			# If the event type is "Added" we assume we have just added it to
-			# the library. We insert the displayed baseline power and metrics, 
-			# and switch the type of the event to Unknown.
-			if {[lindex $event [expr $info(sii)+$info(cto)]] == "Added"} {
-				set event "[lrange $event 0 [expr $info(sii)+$info(cto)-1]]\
-					Unknown\
-					[lrange $idc $info(cbo) end]"
-				$t delete "$index" "$index lineend"
-				$t insert $index $event
-			}
+		if {$index >= 0} {
+			set event [lindex $info(classifier_events) $index]
 
-			# We have found the interval in the library, so we hilite
-			# it and show it.
-			$t tag add hilite "$index" "$index lineend"
-			$t tag configure hilite -background lightgreen
-			$t see $index
-			
+			# Reprocessing preserves the assigned type. A newly added event
+			# becomes Unknown when we obtain its baseline power and metrics.
+			set type_index [expr $info(sii)+$info(cto)]
+			set added [expr {[lindex $event $type_index] == "Added"}]
+			if {$added || [info exists info(reprocessing_event_list)]} {
+				set event [concat [lrange $event 0 $type_index] \
+					[lrange $idc $info(cbo) end]]
+				if {$added} {lset event $type_index Unknown}
+				Neuroclassifier_replace $index $event
+			}
+			Neuroclassifier_highlight $index lightgreen
+
 			# Because we have already identified the type of this event by eye,
 			# and stored it as such in the event list, we can be certain of its
 			# type. But even if we know the type, if the threshold metric is
@@ -3361,10 +3341,7 @@ proc Neuroclassifier_processing {characteristics} {
 						} {
 							set type "Unknown"
 						}
-						set index [$t search $closest 1.0]
-						$t tag add hilite "$index" "$index lineend"
-						$t tag configure hilite -background lightblue
-						$t see $index
+						Neuroclassifier_highlight [Neuroclassifier_find $closest] lightblue
 					} {
 						set type "Unknown"
 					}
@@ -3412,7 +3389,7 @@ proc Neuroclassifier_processing {characteristics} {
 }
 
 #
-# Neuroclassifier_reprocess goes through the events in the text window in the
+# Neuroclassifier_reprocess goes through the events in the library in the
 # order in which they appear. We use the Neuroplayer's current processor script
 # to replace the old characteristics. When we have re-processed all the events,
 # we sort them by event type and display the sorted list.
@@ -3441,7 +3418,7 @@ proc Neuroclassifier_reprocess {{index 0}} {
 		return ""
 	}
 	if {![info exists info(reprocessing_event_list)]} {return ""}
-	Neuroclassifier_jump [lindex $info(reprocessing_event_list) $index]
+	Neuroclassifier_jump [lindex $info(reprocessing_event_list) $index] 0
 	if {$index < [llength $info(reprocessing_event_list)]} {
 		LWDAQ_post [list Neuroclassifier_reprocess [incr index]]
 	}
@@ -3468,8 +3445,7 @@ proc Neuroclassifier_compare {} {
 	set index_list [list]
 	set metric_list [list]
 	foreach m $config(classifier_metrics) {
-		set mlc [string tolower $m]
-		if {$info(metric_enable_$mlc)} {
+		if {[Neuroclassifier_metric_enabled $m]} {
 			lappend index_list $index
 			lappend metric_list $m
 		}
@@ -3746,9 +3722,7 @@ proc Neuroclassifier_batch_classification {{state "Start"}} {
 		pack $f.tl -side left
 		foreach m $config(classifier_metrics) {
 			set mlc [string tolower $m]
-			if {![info exists info(metric_enable_$mlc)]} {
-				set info(metric_enable_$mlc) 1
-			}
+			Neuroclassifier_metric_enabled $m
 			checkbutton $f.$mlc \
 				-variable Neuroplayer_info(metric_enable_$mlc) \
 				-text $m
@@ -3955,7 +3929,7 @@ proc Neuroclassifier_batch_classification {{state "Start"}} {
 }
 
 #
-# Neuroclassifier_save writes the events listed in the Classifier text window to
+# Neuroclassifier_save writes the reference events in the library to
 # a file, one event per line. If we do not specify a file name, the routine
 # opens a file browser and suggests the name Event_Library.txt.
 #
@@ -3974,9 +3948,9 @@ proc Neuroclassifier_save {{name ""}} {
 }
 
 #
-# Neuroclassifier_load reads an event list from a text file into the
-# Classifier's text window. If no file is passed to the routine, it opens a file
-# browser.
+# Neuroclassifier_load reads a library from a text file. Check all the lines
+# before replacing the working library. The number of metrics may differ from
+# that of the current processor, particularly when preparing to reprocess.
 #
 proc Neuroclassifier_load {{name ""}} {
 	upvar #0 Neuroplayer_config config
@@ -3994,12 +3968,34 @@ proc Neuroclassifier_load {{name ""}} {
 		return ""
 	}
 
+	set event_list [list]
+	set line 0
 	set f [open $name r]
-	set event_list [split [string trim [read $f]] \n]
-	close $f
-	
+	try {
+		while {[gets $f event] >= 0} {
+			incr line
+			set event [string trim $event]
+			if {$event == ""} {continue}
+			if {[catch {llength $event} n] || ($n < $info(sii)+$info(cto)+1) \
+					|| ![string match -nocase "*.ndf" [lindex $event 0]] \
+					|| ![string is double -strict [lindex $event 1]] \
+					|| ![string is integer -strict [lindex $event $info(sii)]]} {
+				Neuroplayer_print "ERROR: Bad event on line $line of [file tail $name]."
+				return ""
+			}
+			foreach value [lrange $event [expr $info(sii)+$info(cbo)] end] {
+				if {![string is double -strict $value]} {
+					Neuroplayer_print "ERROR: Bad value on line $line of [file tail $name]."
+					return ""
+				}
+			}
+			lappend event_list $event
+		}
+	} finally {
+		close $f
+	}
+
 	set config(classifier_library) $name
-	
 	Neuroclassifier_display $event_list
 	return ""
 }
