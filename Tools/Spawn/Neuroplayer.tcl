@@ -553,6 +553,7 @@ proc Neuroplayer_init {} {
 #
 	set info(classifier_window) $info(window)\.classifier
 	set info(classifier_events) [list]
+	set info(classifier_deleted) [list]
 	set info(classifier_continue) 0
 	set config(classifier_types) ""
 	set config(classifier_metrics) ""
@@ -567,9 +568,13 @@ proc Neuroplayer_init {} {
 	set info(handler_script) ""
 	set config(classifier_library) ""
 	set config(classifier_escope) "0"
+	set info(classifier_j_color) "green"
+	set info(classifier_c_color) "orange"
+	set info(classifier_d_color) "lightgray"
 #
-# Signal identifier index in a reference event, and offsets of the event
-# type and baseline power from the signal identifier.
+# For the Event Classifier, some short parameter names that we use frequently.
+# Signal identifier index in a reference event, and offsets of the event type
+# and baseline power from the signal identifier.
 #
 	set info(sii) 2
 	set info(cto) 1
@@ -2654,7 +2659,7 @@ proc Neuroclassifier_open {} {
 		-variable Neuroplayer_config(enable_handler)
 	pack $f.handler -side left -expand yes
 	
-	foreach a {Add Refresh Load Save Reprocess Compare} {
+	foreach a {Add Undelete Refresh Load Save Reprocess Compare} {
 		set b [string tolower $a]
 		button $f.$b -text $a -command "LWDAQ_post Neuroclassifier_$b"
 		pack $f.$b -side left -expand yes
@@ -2677,10 +2682,13 @@ proc Neuroclassifier_open {} {
 	
 	set t [LWDAQ_text_widget $w.data.events 50 10 1 1]
 	$t configure -state disabled
-	$t tag configure jumpbutton -background green
-	$t tag configure changebutton -background orange
-	$t tag bind "jumpbutton changebutton" <Enter> {%W configure -cursor arrow} 
-	$t tag bind "jumpbutton changebutton" <Leave> {%W configure -cursor xterm} 
+	$t tag configure jumpbutton -background $info(classifier_j_color)
+	$t tag configure changebutton -background $info(classifier_c_color)
+	$t tag configure deletebutton -background $info(classifier_d_color)
+	foreach tag {jumpbutton changebutton deletebutton} {
+		$t tag bind $tag <Enter> {%W configure -cursor arrow}
+		$t tag bind $tag <Leave> {%W configure -cursor xterm}
+	}
 	set info(classifier_text) $t
 	
 	frame $w.controls3
@@ -2891,6 +2899,8 @@ proc Neuroclassifier_draw {index} {
 	set line [expr $index + 1]
 	$t tag bind event_$line <Button> [list LWDAQ_post [list Neuroclassifier_jump $key]]
 	$t tag bind type_$line <Button> [list LWDAQ_post [list Neuroclassifier_change $key]]
+	$t tag bind delete_$line <Button-1> [list LWDAQ_post \
+		[list Neuroclassifier_delete $key $index]]
 	$t configure -state normal
 	try {
 		# Deleting Tk's final, empty line would remove the preceding newline.
@@ -2898,7 +2908,8 @@ proc Neuroclassifier_draw {index} {
 			$t delete $line.0 [expr $line + 1].0
 		}
 		$t insert $line.0 " " {} "<J>" "event_$line jumpbutton" \
-			"<C>" "type_$line changebutton" " $event\n" {}
+			"<C>" "type_$line changebutton" "<D>" "delete_$line deletebutton" \
+			" $event\n" {}
 	} finally {
 		$t configure -state disabled
 	}
@@ -2946,6 +2957,50 @@ proc Neuroclassifier_change {event} {
 }
 
 #
+# Neuroclassifier_delete saves the complete event and its position. The button
+# supplies an index to distinguish duplicate identifiers in a file. If another
+# deletion has moved the event since the click, look it up by identifier.
+#
+proc Neuroclassifier_delete {event {index ""}} {
+	upvar #0 Neuroplayer_info info
+
+	if {[info exists info(reprocessing_event_list)]} {
+		Neuroplayer_print "WARNING: Cannot delete events during reprocessing."
+		return ""
+	}
+	if {($index == "") || ([lrange [lindex $info(classifier_events) $index] \
+			0 $info(sii)] ne [lrange $event 0 $info(sii)])} {
+		set index [Neuroclassifier_find $event]
+	}
+	if {$index < 0} {return ""}
+	set event [lindex $info(classifier_events) $index]
+	lappend info(classifier_deleted) [list $index $event]
+	set info(classifier_events) [lreplace $info(classifier_events) $index $index]
+	Neuroclassifier_redraw $index
+	return ""
+}
+
+#
+# Neuroclassifier_undelete restores the most recently deleted event. Restoring
+# in reverse order makes each saved position valid again.
+#
+proc Neuroclassifier_undelete {} {
+	upvar #0 Neuroplayer_info info
+
+	if {[llength $info(classifier_deleted)] == 0} {return ""}
+	if {[info exists info(reprocessing_event_list)]} {
+		Neuroplayer_print "WARNING: Cannot undelete events during reprocessing."
+		return ""
+	}
+	lassign [lindex $info(classifier_deleted) end] index event
+	set info(classifier_deleted) [lrange $info(classifier_deleted) 0 end-1]
+	set info(classifier_events) [linsert $info(classifier_events) $index $event]
+	Neuroclassifier_redraw $index
+	Neuroclassifier_highlight $index lightgreen
+	return ""
+}
+
+#
 # Neuroclassifier_add appends an event to the library. If no event is supplied,
 # compose one from the displayed play interval and jump to the interval to
 # obtain its characteristics. The library now determines the display index.
@@ -2974,12 +3029,29 @@ proc Neuroclassifier_add {{index ""} {event ""}} {
 		# archive, time, and channel would always find the first copy.
 		if {[Neuroclassifier_find $event] >= 0} {
 			Neuroclassifier_select $event
-			Neuroplayer_print "WARNING: Event [lrange $event 0 $info(sii)] already in library."
+			Neuroplayer_print "WARNING: Event [lrange $event 0 $info(sii)]\
+				already in library."
 			return ""
 		}
 		set jump 1
 	} {
 		set jump 0
+	}
+
+	# If we add a previously deleted interval again, restoring its old copy
+	# would give us two events with the same identifier. Retire only that
+	# deletion, leaving the others available for Undelete.
+	lassign $event fn pt id
+	set index 0
+	foreach deletion $info(classifier_deleted) {
+		lassign [lindex $deletion 1] old_fn old_pt old_id
+		if {($fn eq $old_fn) && ($pt == $old_pt) && ($id == $old_id)} {
+			set info(classifier_deleted) \
+				[lreplace $info(classifier_deleted) $index $index]
+			Neuroclassifier_undelete_button
+			break
+		}
+		incr index
 	}
 
 	set index [llength $info(classifier_events)]
@@ -3069,31 +3141,45 @@ proc Neuroclassifier_event_list {} {
 }
 
 #
-# Neuroclassifier_display installs a complete event list. The library remains
-# available even if the window is closed or the display is interrupted.
+# Neuroclassifier_display installs a complete event list. Loading or reprocessing
+# a library invalidates the saved positions and metrics of deleted events.
 #
 proc Neuroclassifier_display {event_list} {
 	upvar #0 Neuroplayer_info info
 
 	set info(classifier_events) $event_list
+	set info(classifier_deleted) [list]
 	return [Neuroclassifier_refresh]
 }
 
 #
-# Neuroclassifier_refresh redraws the event list and map from the library.
+# Neuroclassifier_undelete_button enables Undelete when we have a saved event.
 #
-proc Neuroclassifier_refresh {} {
+proc Neuroclassifier_undelete_button {} {
 	upvar #0 Neuroplayer_info info
 
-	set num_events [llength $info(classifier_events)]
-	if {![winfo exists $info(classifier_window)]} {return $num_events}
+	if {![winfo exists $info(classifier_window)]} {return ""}
+	set b $info(classifier_window).controls2.undelete
+	if {[llength $info(classifier_deleted)] > 0} {
+		$b configure -state normal
+	} {
+		$b configure -state disabled
+	}
+	return ""
+}
 
-	# Clear the text window and map. Set up the metric menus before plotting.
-	set t $info(classifier_text)
+#
+# Neuroclassifier_refresh sets up the metric menus and map grid, then redraws
+# the entire library.
+#
+proc Neuroclassifier_refresh {{keep_position 0}} {
+	upvar #0 Neuroplayer_info info
+
+	if {![winfo exists $info(classifier_window)]} {
+		return [llength $info(classifier_events)]
+	}
+
 	set c $info(classifier_map)
-	$t configure -state normal
-	$t delete 1.0 end
-	$t configure -state disabled
 	$c delete all
 	Neuroclassifier_metric_display
 
@@ -3106,10 +3192,46 @@ proc Neuroclassifier_refresh {} {
 	}
 	$c create line 0.0 $b $b $b -fill gray
 	$c create line $b 0.0 $b $b -fill gray
-	
+
+	return [Neuroclassifier_redraw 0 $keep_position]
+}
+
+#
+# Neuroclassifier_redraw starts at the first changed library index. After
+# Delete or Undelete, only the rows from here onwards need new line numbers
+# and map tags. Leave the preceding rows and points in place.
+#
+proc Neuroclassifier_redraw {first {keep_position 1}} {
+	upvar #0 Neuroplayer_info info
+
+	set num_events [llength $info(classifier_events)]
+	if {![winfo exists $info(classifier_window)]} {return $num_events}
+
+	set t $info(classifier_text)
+	set c $info(classifier_map)
+	if {$keep_position} {set top [$t index @0,0]}
+	Neuroclassifier_undelete_button
+	$t tag delete hilite
+
+	# Remove the old points, including the former last one after a deletion.
+	set line [expr $first + 1]
+	if {$first == 0} {
+		$c delete event
+	} {
+		$c delete displayed
+		for {set i $line} {$i <= $num_events + 1} {incr i} {
+			$c delete event_$i
+		}
+	}
+
+	# End just before Tk's final newline so the preceding row stays intact.
+	$t configure -state normal
+	$t delete $line.0 end-1c
+	$t configure -state disabled
+
 	# Check for the user pressing Stop or closing the window as we draw.
 	set info(classifier_display_control) "Run"
-	for {set index 0} {$index < $num_events} {incr index} {
+	for {set index $first} {$index < $num_events} {incr index} {
 		Neuroclassifier_draw $index
 		LWDAQ_support
 		if {![winfo exists $info(classifier_window)] \
@@ -3118,6 +3240,7 @@ proc Neuroclassifier_refresh {} {
 		}
 	}
 
+	if {$keep_position} {$t yview $top}
 	$info(classification_label) configure \
 		-text "$num_events Events" -fg white -bg black
 	return $num_events
