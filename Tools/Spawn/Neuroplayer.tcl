@@ -574,7 +574,9 @@ proc Neuroplayer_init {} {
 	set config(classifier_match_limit) "0.1"
 	set config(classifier_threshold) "0.0"
 	set config(classifier_tmi) "1"
-	set config(enable_handler) "0"
+	set info(enable_classifier) 0
+	set info(enable_handler) 0
+	set info(classifier_results) [list]
 	set info(handler_script) ""
 	set config(classifier_library) ""
 	set config(classifier_escope) "0"
@@ -2753,8 +2755,8 @@ proc Neuroclassifier_open {} {
 	}
 
 	checkbutton $f.handler -text "Handler" \
-		-variable Neuroplayer_config(enable_handler) \
-		-command [list Neuroclassifier_button Handler Neuroplayer_config(enable_handler)]
+		-variable Neuroplayer_info(enable_handler) \
+		-command [list Neuroclassifier_button Handler Neuroplayer_info(enable_handler)]
 	pack $f.handler -side left -expand yes
 
 	foreach a {Add Purge Refresh Load Reload Save Reprocess Compare} {
@@ -3685,7 +3687,7 @@ proc Neuroclassifier_processing {characteristics} {
 		# we close this socket, so that the handler script does not have to
 		# worry about sockets being left open.
 		set sock "sock0"
-		if {$config(enable_handler) && ($info(handler_script) != "")} {
+		if {$info(enable_handler) && ($info(handler_script) != "")} {
 			if {[catch {eval $info(handler_script)} error_result]} {
 				Neuroplayer_print "ERROR: $error_result"
 				LWDAQ_socket_close $sock
