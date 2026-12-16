@@ -537,6 +537,14 @@ proc Neuroplayer_init {} {
 #
 	set info(label_color) "darkgreen"
 	set info(variable_bg) "lightgray"
+	set info(notice_color) "blue"
+	set info(title_color) "purple"
+	set info(textbutton_color) "lightblue"
+	set info(play_color) "green"
+	set info(busy_color) "orange"
+	set info(wait_color) "yellow"
+	set info(video_color) "cyan"
+	set info(debug_color) "green"
 	set info(file_tail_width) "16"
 #
 # We apply a window function to the signal before we take the fourier transform.
@@ -554,8 +562,9 @@ proc Neuroplayer_init {} {
 #
 	set info(classifier_window) $info(window)\.classifier
 	set info(classifier_events) [list]
-	set info(classifier_deleted) [list]
+	set info(classifier_enable_list) [list]
 	set info(classifier_continue) 0
+	set info(classifier_refresh_batch) 10
 	set config(classifier_types) ""
 	set config(classifier_metrics) ""
 	set info(classifier_metrics_saved) ""
@@ -569,13 +578,24 @@ proc Neuroplayer_init {} {
 	set info(handler_script) ""
 	set config(classifier_library) ""
 	set config(classifier_escope) "0"
+	set info(classifier_map_size) "450"
+	set info(classifier_point_size) "10"
+#
+# The Event Classifier colors. We have j for jump button, c for change button, d
+# for disable button and disabled event background, se for selected or exact
+# match event background, ne for nearest event background, mg for map grid, and
+# m for metric.
+#
 	set info(classifier_j_color) "green"
 	set info(classifier_c_color) "orange"
 	set info(classifier_d_color) "lightgray"
+	set info(classifier_se_color) "lightgreen"
+	set info(classifier_ne_color) "lightblue"
+	set info(classifier_mg_color) "gray"
 #
-# For the Event Classifier, some short parameter names that we use frequently.
-# Signal identifier index in a reference event, and offsets of the event type
-# and baseline power from the signal identifier.
+# The Event Classifier short-name parameters, which we will explain. The "sii"
+# parameter is "signal identifier index", "cto" is "classifier time offset", and
+# "cbo" is "classifier basseline power offset".
 #
 	set info(sii) 2
 	set info(cto) 1
@@ -963,14 +983,14 @@ proc Neuroplayer_list {{index 0} {fl ""}} {
 	# We will write the list in a text widget with text bindings.
 	LWDAQ_text_widget $w 70 40
 	LWDAQ_enable_text_undo $w.text
-	$w.text tag configure textbutton -background lightblue
+	$w.text tag configure textbutton -background $info(textbutton_color)
 	$w.text tag bind textbutton <Enter> {%W configure -cursor arrow}
 	$w.text tag bind textbutton <Leave> {%W configure -cursor xterm}
 
 	# Present all the files.
 	set i 1
 	foreach fn $fl {
-		LWDAQ_print -nonewline $w.text "[file tail $fn]   " purple
+		LWDAQ_print -nonewline $w.text "[file tail $fn]   " $info(title_color)
 		if {[catch {LWDAQ_ndf_data_check $fn} error_message]} {
 			LWDAQ_print $w.text ""
 			LWDAQ_print $w.text "ERROR: $error_message.\n"
@@ -1676,10 +1696,10 @@ proc Neuroplayer_notice {activity} {
 
 	switch $activity {
 		Idle  {set color white}
-		Play  {set color green}
-		Busy  {set color orange}
-		Wait  {set color yellow}
-		Video {set color cyan}
+		Play  {set color $info(play_color)}
+		Busy  {set color $info(busy_color)}
+		Wait  {set color $info(wait_color)}
+		Video {set color $info(video_color)}
 		default {error "Unknown Neuroplayer activity \"$activity\"."}
 	}
 	set info(play_activity) $activity
@@ -1697,15 +1717,15 @@ proc Neuroplayer_command {action} {
 	upvar #0 Neuroplayer_info info
 	global LWDAQ_Info
 
-	# Between reprocessing steps the player is Idle. Stop must still cancel
-	# the next jump, even if the first Reprocess command is waiting to run.
+	# Stop both queued starts and work in progress. The player may be Idle
+	# between jumps or while the Classifier is refreshing its display.
 	if {$action == "Stop"} {
 		LWDAQ_queue_clear "Neuroclassifier_reprocess*"
-		if {[info exists info(reprocessing_event_list)]} {
-			unset info(reprocessing_event_list)
+		LWDAQ_queue_clear "Neuroclassifier_refresh*"
+		if {[Neuroclassifier_busy]} {
+			unset -nocomplain info(reprocessing_index) info(refresh_index)
 			Neuroclassifier_notice
 		}
-		set info(classifier_display_control) "Stop"
 	}
 
 	# Determine if we are currently executing a Neuroplayer task, and if there
@@ -2149,7 +2169,7 @@ proc Neuroplayer_overview {{fn ""} {plot_now 1}} {
 		frame $f
 		pack $f -side top -fill x
 		label $f.notice -textvariable Neuroplayer_overview(state) \
-			-fg blue -bg white -width 10
+			-fg $info(notice_color) -bg white -width 10
 		pack $f.notice -side left -expand yes
 		button $f.plot -text "Plot" -command \
 			[list LWDAQ_post Neuroplayer_overview_plot]
@@ -2218,7 +2238,7 @@ proc Neuroplayer_overview {{fn ""} {plot_now 1}} {
 		}
 		label $f.la -text "Samples (id:qty):" -anchor e
 		label $f.ea -textvariable Neuroplayer_overview(activity) \
-			-anchor w -width $width -bg lightgray
+			-anchor w -width $width -bg $info(variable_bg)
 		pack $f.la $f.ea -side left -expand yes
 	}
 
@@ -2604,15 +2624,58 @@ proc Neuroplayer_overview_newndf {step} {
 }
 
 #
-# Neuroclassifier_open opens the Event Classifier panel, which provides access
-# to all Event Classifier functions, including the Batch Classifier. All
-# routines with names beginning with "Neuroclassifier" are providing services to
-# the Event Classifier and Batch Classifier. The Event Classifier allows us to
-# view, jump to, and manipulate a library of events. The Batch Classifier allows
-# us to classify signal intervals using the library. The Event Classifier lists
-# events like this:
+# Neuroclassifier_busy tells us if the Classifier is refreshing or
+# reprocessing the library. With a command name, report a rejected command.
+# Without one, we can check the state silently.
 #
-#	archive.ndf	time	channel	event_type	baseline_power	m1	m2...
+proc Neuroclassifier_busy {{command ""}} {
+	upvar #0 Neuroplayer_info info
+
+	set busy [expr {[info exists info(refresh_index)] \
+		|| [info exists info(reprocessing_index)]}]
+	if {$busy && ($command != "")} {
+		Neuroplayer_print "ERROR: Cannot \"$command\", the Event Classifier is busy."
+	}
+	return $busy
+}
+
+#
+# Neuroclassifier_button checks the command at the time of the click. We
+# check again in each public procedure, because the Classifier may become
+# busy before a queued command executes, or the call may come from Tcl.
+#
+proc Neuroclassifier_button {command args} {
+	if {$command == "Stop"} {
+		Neuroclassifier_stop
+		return ""
+	}
+	if {[Neuroclassifier_busy $command]} {
+		# Tk toggles a checkbutton's variable before calling its command.
+		if {$command in {Handler Enable}} {
+			upvar #0 [lindex $args 0] flag
+			set flag [expr {!$flag}]
+		}
+		return ""
+	}
+	switch $command {
+		Handler - Enable {return ""}
+		Continue - Step - Back {Neuroclassifier_[string tolower $command]}
+		default {LWDAQ_post [list Neuroclassifier_[string tolower $command] {*}$args]}
+	}
+	return ""
+}
+
+#
+# Neuroclassifier_open opens the Event Classifier panel, which provides access
+# to all Event Classifier functions, including the Batch Classifier. The open
+# routine itself does not perform any classifier functions. All routines with
+# names beginning with "Neuroclassifier" are providing services to the Event
+# Classifier and Batch Classifier. The Event Classifier allows us to view, jump
+# to, and manipulate a library of events. The Batch Classifier allows us to
+# classify signal intervals using the library. The Event Classifier lists events
+# like this:
+#
+#	archive.ndf time channel event_type baseline_power m1 m2...
 #
 # The Event Classifier expects an interval processor to produce characteristics
 # lines in the same format, except the line can contain characteristics for
@@ -2630,11 +2693,10 @@ proc Neuroclassifier_open {} {
 	upvar #0 Neuroplayer_info info
 	upvar #0 Neuroplayer_config config
 
+	# All this routine does is create a graphical user interface and update
+	# button colors in the Neuroplayer window, so if graphics are not available,
+	# return immediately.
 	if {!$info(gui)} {return ""}
-
-	# Size of the map and its points.
-	set info(classifier_map_size) 450
-	set info(classifier_point_size) 10
 
 	# Open the classifier window.
 	set w $info(classifier_window)
@@ -2673,7 +2735,7 @@ proc Neuroclassifier_open {} {
 
 	foreach a {Continue Stop Step Back Batch_Classification} {
 		set b [string tolower $a]
-		button $f.$b -text $a -command "Neuroclassifier_$b"
+		button $f.$b -text $a -command [list Neuroclassifier_button $a]
 		pack $f.$b -side left -expand yes
 	}
 
@@ -2691,12 +2753,13 @@ proc Neuroclassifier_open {} {
 	}
 
 	checkbutton $f.handler -text "Handler" \
-		-variable Neuroplayer_config(enable_handler)
+		-variable Neuroplayer_config(enable_handler) \
+		-command [list Neuroclassifier_button Handler Neuroplayer_config(enable_handler)]
 	pack $f.handler -side left -expand yes
 
-	foreach a {Add Undelete Refresh Load Save Reprocess Compare} {
+	foreach a {Add Purge Refresh Load Reload Save Reprocess Compare} {
 		set b [string tolower $a]
-		button $f.$b -text $a -command "LWDAQ_post Neuroclassifier_$b"
+		button $f.$b -text $a -command [list Neuroclassifier_button $a]
 		pack $f.$b -side left -expand yes
 	}
 
@@ -2719,18 +2782,33 @@ proc Neuroclassifier_open {} {
 	$t configure -state disabled
 	$t tag configure jumpbutton -background $info(classifier_j_color)
 	$t tag configure changebutton -background $info(classifier_c_color)
-	$t tag configure deletebutton -background $info(classifier_d_color)
-	foreach tag {jumpbutton changebutton deletebutton} {
+	$t tag configure togglebutton -background $info(classifier_d_color)
+	$t tag configure disabled -background $info(classifier_d_color)
+	foreach tag {jumpbutton changebutton togglebutton} {
 		$t tag bind $tag <Enter> {%W configure -cursor arrow}
 		$t tag bind $tag <Leave> {%W configure -cursor xterm}
 	}
 	set info(classifier_text) $t
+	bind $t <Destroy> Neuroclassifier_cancel_refresh
 
 	frame $w.controls3
 	pack $w.controls3 -side top -fill x
 	set info(classifier_enable_metric_frame) $w.controls3
 
-	Neuroclassifier_refresh
+	# If we reopen during reprocessing, the final refresh will fill the window.
+	if {![Neuroclassifier_busy]} {Neuroclassifier_refresh}
+	return ""
+}
+
+#
+# Closing the window cancels only the display work. Reprocessing continues
+# with the in-memory library.
+#
+proc Neuroclassifier_cancel_refresh {} {
+	upvar #0 Neuroplayer_info info
+
+	LWDAQ_queue_clear "Neuroclassifier_refresh*"
+	unset -nocomplain info(refresh_index)
 	return ""
 }
 
@@ -2746,16 +2824,16 @@ proc Neuroclassifier_sigmoidal {x center exponent} {
 
 #
 # Neuroclassifier_notice displays the number of library events unless we supply
-# a message or event type. While reprocessing, we display "Reprocess" even as we
-# plot each event or reopen the Classifier window.
+# a message or event type. Keep the name of the current operation on display
+# while we plot individual events or reopen the Classifier window.
 #
 proc Neuroclassifier_notice {{text ""} {fg white} {bg black}} {
 	upvar #0 Neuroplayer_info info
 
 	if {![winfo exists $info(classifier_window)]} {return ""}
-	if {[info exists info(reprocessing_event_list)]} {
+	if {[Neuroclassifier_busy]} {
 		if {$text != ""} {return ""}
-		set text "Reprocess"
+		set text [expr {[info exists info(reprocessing_index)] ? "Reprocess" : "Refresh"}]
 	} elseif {$text == ""} {
 		set text "[llength $info(classifier_events)] Events"
 	}
@@ -2823,7 +2901,7 @@ proc Neuroclassifier_plot {tag event} {
 			[expr $x+$pointsize] [expr $y+$pointsize] \
 			-fill $color -tag "event $tag"]
 		set key [lrange $event 0 $info(sii)]
-		$c bind $tag <Button> [list LWDAQ_post [list Neuroclassifier_jump $key]]
+		$c bind $tag <Button> [list Neuroclassifier_button Jump $key]
 	} else {
 		# For displayed events, we plot a white point and we leave
 		# it to the classifier processing routine to delete all
@@ -2845,18 +2923,21 @@ proc Neuroclassifier_plot {tag event} {
 }
 
 #
-# Neuroclassifier_find returns the zero-based index of the first library event
-# with the specified archive, play time, and channel, or -1 if there is no match.
-# Compare the fields separately so that channel 1 does not match channel 10.
+# Neuroclassifier_find returns the index of the first library event in the
+# classifier's event list that has the specified archive name, play time, and
+# telemetry channel number. If it can't find any such event, it returns -1. The
+# enabled-only flag tells the routine to ignore events that are disabled.
 #
-proc Neuroclassifier_find {event} {
+proc Neuroclassifier_find {event {enabled_only 0}} {
 	upvar #0 Neuroplayer_info info
 
 	lassign $event fn pt id
 	set index 0
 	foreach reference $info(classifier_events) {
-		if {([lindex $reference 0] eq $fn) && ([lindex $reference 1] == $pt) \
-				&& ([lindex $reference 2] == $id)} {
+		if {([lindex $reference 0] eq $fn) \
+				&& ([lindex $reference 1] == $pt) \
+				&& ([lindex $reference 2] == $id) \
+				&& (!$enabled_only || [lindex $info(classifier_enable_list) $index])} {
 			return $index
 		}
 		incr index
@@ -2872,8 +2953,10 @@ proc Neuroclassifier_event {event} {
 	upvar #0 Neuroplayer_info info
 
 	set index [Neuroclassifier_find $event]
-	if {$index < 0} {return $event}
-	return [lindex $info(classifier_events) $index]
+	if {$index >= 0} {
+		set event [lindex $info(classifier_events) $index]
+	}
+	return $event
 }
 
 #
@@ -2886,11 +2969,13 @@ proc Neuroclassifier_highlight {index color} {
 	if {($index < 0) || ![winfo exists $info(classifier_window)]} {return ""}
 	set t $info(classifier_text)
 	set line [expr $index + 1]
-	$t tag add hilite $line.0 $line.end
+	if {[$t tag ranges event_$line] == ""} {return ""}
+	set text_index $line.0
+	$t tag add hilite $text_index $line.end
 	$t tag configure hilite -background $color
 	$t tag lower hilite
-	$t see $line.0
-	return $line.0
+	$t see $text_index
+	return $text_index
 }
 
 #
@@ -2901,7 +2986,9 @@ proc Neuroclassifier_select {event} {
 
 	if {![winfo exists $info(classifier_window)]} {return ""}
 	$info(classifier_text) tag delete hilite
-	return [Neuroclassifier_highlight [Neuroclassifier_find $event] lightgreen]
+	set index [Neuroclassifier_find $event]
+	set text_index [Neuroclassifier_highlight $index $info(classifier_se_color)]
+	return $text_index
 }
 
 #
@@ -2910,14 +2997,25 @@ proc Neuroclassifier_select {event} {
 # Apply the event scope to the jump, but print the original library event.
 #
 proc Neuroclassifier_jump {event {verbose 1}} {
-	upvar #0 Neuroplayer_config config
 	upvar #0 Neuroplayer_info info
 
+	if {[Neuroclassifier_busy Jump]} {return ""}
 	set index [Neuroclassifier_find $event]
 	if {$index < 0} {
 		Neuroplayer_print "ERROR: Cannot find event \"[lrange $event 0 $info(sii)]\"."
 		return ""
 	}
+	Neuroclassifier_jump_index $index $verbose
+	return ""
+}
+
+#
+# Both a user jump and a reprocessing step visit a known library row.
+#
+proc Neuroclassifier_jump_index {index verbose} {
+	upvar #0 Neuroplayer_config config
+	upvar #0 Neuroplayer_info info
+
 	set event [lindex $info(classifier_events) $index]
 	Neuroclassifier_select $event
 	set jump $event
@@ -2937,58 +3035,107 @@ proc Neuroclassifier_jump {event {verbose 1}} {
 }
 
 #
-# Neuroclassifier_draw writes one row of the read-only display and plots its
-# point. Bind the buttons to the event identifier so that they remain valid
-# when we replace the type or metrics. Allow editing only while writing the row.
+# Neuroclassifier_display_event writes one row of the read-only event list and
+# plots the event in the two-dimensional event map. We specify the event by its
+# index in classifier_events. Each line begins with three text buttons: J, C and
+# either D or E. After that, we print the event, including its type, which will
+# be "Unknown" when the event is first added to the list, but we can change the
+# type by pressing the C button and the type will cycle through those available
+# in the event classification processor that must be defined and enabled in the
+# Neuroplayer for the Event Classifier to operate. The J button causes the
+# Neuroplayer to jump to the event, where it will be processed. The D button
+# disables the event. A disabled event remains in the list with a different
+# background and an E button to enable it again. We reprocess disabled events
+# but omit them from the map, classification, and the saved library.
+# We bind the three buttons to the event using the three values that
+# define the start of the event interval, although not the end of the event
+# interval. These are: archive name, archive time, and telemetry channel number.
+# The event will be the same every time provided we do not change the playback
+# interval. A one-second interval starting at a particular time will in general
+# be different from an eight-second interval starting at the same time. We bind
+# the map point to the event as well, so that clicking on the map point performs
+# the same jump as the J button.
 #
-proc Neuroclassifier_draw {index} {
+proc Neuroclassifier_display_event {index {toggle_only 0}} {
 	upvar #0 Neuroplayer_info info
 
+	# This routine is relevant only when the classifier window is open, because it
+	# deals only with graphical display.
 	if {![winfo exists $info(classifier_window)]} {return ""}
+	
+	# Don't try to display a non-existent event.
+	if {($index < 0) || ($index >= [llength $info(classifier_events)])} {
+		return ""
+	}
+	
+	# Get the text widget name, look up the event, and create the line number that
+	# corresponds to the event in the text widget.
 	set t $info(classifier_text)
 	set event [lindex $info(classifier_events) $index]
-	set key [lrange $event 0 $info(sii)]
 	set line [expr $index + 1]
-	$t tag bind event_$line <Button> [list LWDAQ_post [list Neuroclassifier_jump $key]]
-	$t tag bind type_$line <Button> [list LWDAQ_post [list Neuroclassifier_change $key]]
-	$t tag bind delete_$line <Button-1> [list LWDAQ_post \
-		[list Neuroclassifier_delete $key $index]]
+	
+	# Stop may have interrupted Refresh, or the window may have reopened
+	# during reprocessing. Never append a row beyond a gap in the display.
+	if {[$t compare $line.0 > end-1c]} {return ""}
+	if {$toggle_only && ([$t tag ranges toggle_$line] == "")} {return ""}
+
+	# Determine if the event is enabled or disabled and set our button text to
+	# match.	
+	set enabled [lindex $info(classifier_enable_list) $index]
+	set button [expr {$enabled ? "<D>" : "<E>"}]
+	
+	# If the event is already displayed, we delete the characters in its display
+	# line without deleting the line itself, and then display the event in the
+	# same line. We will leave the row and scroll position intact. If the event
+	# is not yet displayed, we do not delete anything, but instead add the event
+	# to the end of the list.
 	$t configure -state normal
 	try {
-		# Deleting Tk's final, empty line would remove the preceding newline.
-		if {[$t compare $line.0 < end-1c]} {
-			$t delete $line.0 [expr $line + 1].0
+		if {$toggle_only} {
+			# Leave the row and the scroll position intact.
+			$t replace toggle_$line.first toggle_$line.last $button \
+				"toggle_$line togglebutton"
+			$t tag remove disabled $line.0 $line.end
+		} else {
+			set key [lrange $event 0 $info(sii)]
+			$t tag bind event_$line <Button> \
+				[list Neuroclassifier_button Jump $key]
+			$t tag bind type_$line <Button> \
+				[list Neuroclassifier_button Change $key]
+			$t tag bind toggle_$line <Button-1> \
+				[list Neuroclassifier_button Toggle $key $index]
+			# Deleting Tk's final, empty line would remove the preceding newline.
+			if {[$t compare $line.0 < end-1c]} {
+				$t delete $line.0 [expr $line + 1].0
+			}
+			$t insert $line.0 " " {} "<J>" "event_$line jumpbutton" \
+				"<C>" "type_$line changebutton" $button "toggle_$line togglebutton" \
+				" $event\n" {}
 		}
-		$t insert $line.0 " " {} "<J>" "event_$line jumpbutton" \
-			"<C>" "type_$line changebutton" "<D>" "delete_$line deletebutton" \
-			" $event\n" {}
 	} finally {
 		$t configure -state disabled
 	}
-	if {[lindex $event [expr $info(sii)+$info(cto)]] != "Added"} {
+	
+	# A disabled event we tag as disabled and we delete its point, if any, in
+	# the map.
+	if {!$enabled} {
+		$t tag add disabled $line.0 $line.end
+		$info(classifier_map) delete event_$line
+	} elseif {[lindex $event [expr $info(sii)+$info(cto)]] != "Added"} {
 		Neuroclassifier_plot event_$line $event
 	}
 	return ""
 }
 
 #
-# Neuroclassifier_replace updates the library and, if present, its display.
-#
-proc Neuroclassifier_replace {index event} {
-	upvar #0 Neuroplayer_info info
-
-	lset info(classifier_events) $index $event
-	Neuroclassifier_draw $index
-	return ""
-}
-
-#
-# Neuroclassifier_change cycles through the event types and Unknown.
+# Neuroclassifier_change cycles through the event types made available by the
+# event classification processor, as well as the default event type "Unknown".
 #
 proc Neuroclassifier_change {event} {
 	upvar #0 Neuroplayer_config config
 	upvar #0 Neuroplayer_info info
 
+	if {[Neuroclassifier_busy Change]} {return ""}
 	set index [Neuroclassifier_find $event]
 	if {$index < 0} {
 		Neuroplayer_print "ERROR: Cannot find event \"[lrange $event 0 $info(sii)]\"."
@@ -3003,64 +3150,69 @@ proc Neuroclassifier_change {event} {
 	} else {
 		lset event [expr $info(sii)+$info(cto)] [lindex $types end-1]
 	}
-	Neuroclassifier_replace $index $event
+	lset info(classifier_events) $index $event
+	Neuroclassifier_display_event $index
 	Neuroclassifier_select $event
 	return ""
 }
 
 #
-# Neuroclassifier_delete saves the complete event and its position. The button
-# supplies an index to distinguish duplicate identifiers in a file. If another
-# deletion has moved the event since the click, look it up by identifier.
+# Neuroclassifier_toggle disables or enables a single reference event. The
+# row index distinguishes duplicates. Check the key in case the library has
+# changed since we posted the button command.
 #
-proc Neuroclassifier_delete {event {index ""}} {
+proc Neuroclassifier_toggle {event {index ""}} {
 	upvar #0 Neuroplayer_info info
 
-	if {[info exists info(reprocessing_event_list)]} {
-		Neuroplayer_print "WARNING: Cannot delete events during reprocessing."
-		return ""
-	}
+	if {[Neuroclassifier_busy Toggle]} {return ""}
 	if {($index == "") || ([lrange [lindex $info(classifier_events) $index] \
 			0 $info(sii)] ne [lrange $event 0 $info(sii)])} {
 		set index [Neuroclassifier_find $event]
 	}
 	if {$index < 0} {return ""}
-	set event [lindex $info(classifier_events) $index]
-	lappend info(classifier_deleted) [list $index $event]
-	set info(classifier_events) [lreplace $info(classifier_events) $index $index]
-	Neuroclassifier_redraw $index
+	set enabled [lindex $info(classifier_enable_list) $index]
+	lset info(classifier_enable_list) $index [expr {!$enabled}]
+	Neuroclassifier_display_event $index 1
+	Neuroclassifier_notice
 	return ""
 }
 
 #
-# Neuroclassifier_undelete restores the most recently deleted event. Restoring
-# in reverse order makes each saved position valid again.
+# Neuroclassifier_enabled_events returns the enabled library events in order.
 #
-proc Neuroclassifier_undelete {} {
+proc Neuroclassifier_enabled_events {} {
 	upvar #0 Neuroplayer_info info
 
-	if {[llength $info(classifier_deleted)] == 0} {return ""}
-	if {[info exists info(reprocessing_event_list)]} {
-		Neuroplayer_print "WARNING: Cannot undelete events during reprocessing."
-		return ""
+	set events [list]
+	foreach event $info(classifier_events) enabled $info(classifier_enable_list) {
+		if {$enabled} {lappend events $event}
 	}
-	lassign [lindex $info(classifier_deleted) end] index event
-	set info(classifier_deleted) [lrange $info(classifier_deleted) 0 end-1]
-	set info(classifier_events) [linsert $info(classifier_events) $index $event]
-	Neuroclassifier_redraw $index
-	Neuroclassifier_highlight $index lightgreen
+	return $events
+}
+
+#
+# Neuroclassifier_purge removes disabled events from the working library.
+# Keep all rows in place while reprocessing visits them.
+#
+proc Neuroclassifier_purge {} {
+	if {[Neuroclassifier_busy Purge]} {return ""}
+	Neuroclassifier_display [Neuroclassifier_enabled_events]
 	return ""
 }
 
 #
 # Neuroclassifier_add appends an event to the library. If no event is supplied,
 # compose one from the displayed play interval and jump to the interval to
-# obtain its characteristics. The library now determines the display index.
+# obtain its characteristics. The library now determines the display index. We
+# make sure that we don't already have this event in the event library because a
+# second copoy of the event would never acquire its metrics. Any lookup by
+# archive, time, and channel number would always find the first copy.
 #
 proc Neuroclassifier_add {{index ""} {event ""}} {
 	upvar #0 Neuroplayer_config config
 	upvar #0 Neuroplayer_info info
 
+	if {[Neuroclassifier_busy Add]} {return ""}
 	if {$event == ""} {
 		if {![winfo exists $info(classifier_window)]} {return ""}
 		if {[string trim $config(channel_selector)] == "*"} {
@@ -3077,8 +3229,6 @@ proc Neuroclassifier_add {{index ""} {event ""}} {
 		}
 		set id [lindex [split [lindex $config(channel_selector) 0] :] 0]
 		set event "[file tail $config(play_file)] $info(play_time_copy) $id Added"
-		# A second copy would never acquire its metrics, because lookup by
-		# archive, time, and channel would always find the first copy.
 		if {[Neuroclassifier_find $event] >= 0} {
 			Neuroclassifier_select $event
 			Neuroplayer_print "WARNING: Event [lrange $event 0 $info(sii)]\
@@ -3090,25 +3240,10 @@ proc Neuroclassifier_add {{index ""} {event ""}} {
 		set jump 0
 	}
 
-	# If we add a previously deleted interval again, restoring its old copy
-	# would give us two events with the same identifier. Retire only that
-	# deletion, leaving the others available for Undelete.
-	lassign $event fn pt id
-	set index 0
-	foreach deletion $info(classifier_deleted) {
-		lassign [lindex $deletion 1] old_fn old_pt old_id
-		if {($fn eq $old_fn) && ($pt == $old_pt) && ($id == $old_id)} {
-			set info(classifier_deleted) \
-				[lreplace $info(classifier_deleted) $index $index]
-			Neuroclassifier_undelete_button
-			break
-		}
-		incr index
-	}
-
 	set index [llength $info(classifier_events)]
 	lappend info(classifier_events) $event
-	Neuroclassifier_draw $index
+	lappend info(classifier_enable_list) 1
+	Neuroclassifier_display_event $index
 	if {$jump} {
 		LWDAQ_post [list Neuroclassifier_jump [lrange $event 0 $info(sii)] 0]
 	}
@@ -3130,6 +3265,18 @@ proc Neuroclassifier_metric_enabled {metric} {
 }
 
 #
+# Change the map axis only when we can refresh the plot as well.
+#
+proc Neuroclassifier_metric {axis metric} {
+	upvar #0 Neuroplayer_config config
+
+	if {[Neuroclassifier_busy Metric]} {return ""}
+	set config(classifier_${axis}_metric) $metric
+	Neuroclassifier_refresh
+	return ""
+}
+
+#
 # Neuroclassifier_metric_display sets up the x-y plot menus so they each contain
 # all the metrics in the classifier_metrics list. It makes a checkbutton for each
 # metric to enable or disable the metric for classification.
@@ -3148,8 +3295,7 @@ proc Neuroclassifier_metric_display {} {
 		$info(classifier_$a\_menu) delete 0 end
 		foreach b $config(classifier_metrics) {
 			$info(classifier_$a\_menu) add command -label $b \
-				-command "set Neuroplayer_config(classifier_$a\_metric) $b;\
-					Neuroclassifier_refresh"
+				-command [list Neuroclassifier_button Metric $a $b]
 		}
 		if {[lsearch $config(classifier_metrics) $config(classifier_$a\_metric)] < 0} {
 			set config(classifier_$a\_metric) [lindex $config(classifier_metrics) 0]
@@ -3174,6 +3320,7 @@ proc Neuroclassifier_metric_display {} {
 				Neuroclassifier_metric_enabled $m
 				checkbutton $f.$mlc \
 					-variable Neuroplayer_info(metric_enable_$mlc) \
+					-command [list Neuroclassifier_button Enable Neuroplayer_info(metric_enable_$mlc)] \
 					-text $m
 				pack $f.$mlc -side left -expand yes
 			}
@@ -3184,38 +3331,28 @@ proc Neuroclassifier_metric_display {} {
 }
 
 #
-# Neuroclassifier_event_list returns the library, one event per list element.
-#
-proc Neuroclassifier_event_list {} {
-	upvar #0 Neuroplayer_info info
-
-	return $info(classifier_events)
-}
-
-#
-# Neuroclassifier_display installs a complete event list. Loading or reprocessing
-# a library invalidates the saved positions and metrics of deleted events.
+# Neuroclassifier_display installs a complete event list with all events enabled.
 #
 proc Neuroclassifier_display {event_list} {
 	upvar #0 Neuroplayer_info info
 
+	if {[Neuroclassifier_busy Display]} {return ""}
 	set info(classifier_events) $event_list
-	set info(classifier_deleted) [list]
-	return [Neuroclassifier_refresh]
+	set info(classifier_enable_list) [lrepeat [llength $event_list] 1]
+	Neuroclassifier_refresh
+	return ""
 }
 
 #
-# Neuroclassifier_undelete_button enables Undelete when we have a saved event.
+# Neuroclassifier_restore presses E for each disabled event, leaving the
+# other rows, map points, and scroll position undisturbed.
 #
-proc Neuroclassifier_undelete_button {} {
+proc Neuroclassifier_restore {} {
 	upvar #0 Neuroplayer_info info
 
-	if {![winfo exists $info(classifier_window)]} {return ""}
-	set b $info(classifier_window).controls2.undelete
-	if {[llength $info(classifier_deleted)] > 0} {
-		$b configure -state normal
-	} else {
-		$b configure -state disabled
+	if {[Neuroclassifier_busy Restore]} {return ""}
+	foreach index [lsearch -all -exact $info(classifier_enable_list) 0] {
+		Neuroclassifier_toggle [lindex $info(classifier_events) $index] $index
 	}
 	return ""
 }
@@ -3224,12 +3361,12 @@ proc Neuroclassifier_undelete_button {} {
 # Neuroclassifier_refresh sets up the metric menus and map grid, then redraws
 # the entire library.
 #
-proc Neuroclassifier_refresh {{keep_position 0}} {
+proc Neuroclassifier_refresh {} {
 	upvar #0 Neuroplayer_info info
 
-	if {![winfo exists $info(classifier_window)]} {
-		return [llength $info(classifier_events)]
-	}
+	if {[Neuroclassifier_busy Refresh]} {return ""}
+	set num_events [llength $info(classifier_events)]
+	if {![winfo exists $info(classifier_window)]} {return $num_events}
 
 	set c $info(classifier_map)
 	$c delete all
@@ -3239,62 +3376,53 @@ proc Neuroclassifier_refresh {{keep_position 0}} {
 	set b [expr round([LWDAQ_get_lwdaq_config display_zoom]*$info(classifier_map_size))]
 	set s [expr $b * 0.1]
 	for {set a [expr $b + 4]} {$a >= 0.0} {set a [expr $a - $s]} {
-		$c create line 0.0 $a $b $a -fill gray
-		$c create line $a 0.0 $a $b -fill gray
+		$c create line 0.0 $a $b $a -fill $info(classifier_mg_color)
+		$c create line $a 0.0 $a $b -fill $info(classifier_mg_color)
 	}
-	$c create line 0.0 $b $b $b -fill gray
-	$c create line $b 0.0 $b $b -fill gray
+	$c create line 0.0 $b $b $b -fill $info(classifier_mg_color)
+	$c create line $b 0.0 $b $b -fill $info(classifier_mg_color)
 
-	return [Neuroclassifier_redraw 0 $keep_position]
+	# Start the list at the top. Disabled events appear in the text only.
+	set t $info(classifier_text)
+	$t tag delete hilite
+	$t configure -state normal
+	$t delete 1.0 end
+	$t configure -state disabled
+
+	set info(refresh_index) 0
+	Neuroclassifier_notice
+	Neuroclassifier_refresh_step
+	return $num_events
 }
 
 #
-# Neuroclassifier_redraw starts at the first changed library index. After
-# Delete or Undelete, only the rows from here onwards need new line numbers
-# and map tags. Leave the preceding rows and points in place.
+# Draw a few rows per queue event so Stop and other tools get a turn.
+# The refresh index is the next library row to draw.
 #
-proc Neuroclassifier_redraw {first {keep_position 1}} {
+proc Neuroclassifier_refresh_step {} {
 	upvar #0 Neuroplayer_info info
 
-	set num_events [llength $info(classifier_events)]
-	if {![winfo exists $info(classifier_window)]} {return $num_events}
-
-	set t $info(classifier_text)
-	set c $info(classifier_map)
-	if {$keep_position} {set top [$t index @0,0]}
-	Neuroclassifier_undelete_button
-	$t tag delete hilite
-
-	# Remove the old points, including the former last one after a deletion.
-	set line [expr $first + 1]
-	if {$first == 0} {
-		$c delete event
+	if {![info exists info(refresh_index)]} {return ""}
+	set count [llength $info(classifier_events)]
+	set limit [expr {min($count,$info(refresh_index)+$info(classifier_refresh_batch))}]
+	try {
+		while {$info(refresh_index) < $limit} {
+			Neuroclassifier_display_event $info(refresh_index)
+			incr info(refresh_index)
+		}
+	} on error {message options} {
+		unset -nocomplain info(refresh_index)
+		Neuroclassifier_notice
+		return -options $options $message
+	}
+	if {$info(refresh_index) < $count} {
+		LWDAQ_post Neuroclassifier_refresh_step
 	} else {
-		$c delete displayed
-		for {set i $line} {$i <= $num_events + 1} {incr i} {
-			$c delete event_$i
-		}
+		unset info(refresh_index)
+		$info(classifier_text) yview moveto 0
+		Neuroclassifier_notice
 	}
-
-	# End just before Tk's final newline so the preceding row stays intact.
-	$t configure -state normal
-	$t delete $line.0 end-1c
-	$t configure -state disabled
-
-	# Check for the user pressing Stop or closing the window as we draw.
-	set info(classifier_display_control) "Run"
-	for {set index $first} {$index < $num_events} {incr index} {
-		Neuroclassifier_draw $index
-		LWDAQ_support
-		if {![winfo exists $info(classifier_window)] \
-				|| ($info(classifier_display_control) != "Run")} {
-			return ""
-		}
-	}
-
-	if {$keep_position} {$t yview $top}
-	Neuroclassifier_notice
-	return $num_events
+	return ""
 }
 
 #
@@ -3400,7 +3528,7 @@ proc Neuroclassifier_processing {characteristics} {
 	upvar #0 Neuroplayer_config config
 	upvar #0 Neuroplayer_info info
 
-	set reprocessing [info exists info(reprocessing_event_list)]
+	set reprocessing [info exists info(reprocessing_index)]
 	if {!$reprocessing && ![winfo exists $info(classifier_window)]} {return ""}
 
 	# We check to see if the processor has modified the metric list.
@@ -3442,7 +3570,7 @@ proc Neuroclassifier_processing {characteristics} {
 	# Look up each channel's interval in the reference library.
 	foreach idc $idcs {
 		set id [lindex $idc 0]
-		set index [Neuroclassifier_find [list $fn $pt $id]]
+		set index [Neuroclassifier_find [list $fn $pt $id] [expr {!$reprocessing}]]
 
 		if {$index >= 0} {
 			set event [lindex $info(classifier_events) $index]
@@ -3458,9 +3586,10 @@ proc Neuroclassifier_processing {characteristics} {
 				if {$added} {lset event $type_index Unknown}
 				# Keep each event on one line in the display and saved library.
 				regsub -all {\r\n?|\n} $event " " event
-				Neuroclassifier_replace $index $event
+				lset info(classifier_events) $index $event
+				Neuroclassifier_display_event $index
 			}
-			Neuroclassifier_highlight $index lightgreen
+			Neuroclassifier_highlight $index $info(classifier_se_color)
 		}
 
 		# Reprocessing updates the library without classifying the interval
@@ -3509,7 +3638,7 @@ proc Neuroclassifier_processing {characteristics} {
 				} else {
 				# If the event is not a loss, we are going to perform classification
 				# using the library.
-					set classifier_library [Neuroclassifier_event_list]
+					set classifier_library [Neuroclassifier_enabled_events]
 					set closest [Neuroclassifier_classify \
 						[lrange $idc [expr $info(cbo)+1] end] 1]
 
@@ -3524,7 +3653,8 @@ proc Neuroclassifier_processing {characteristics} {
 						} else {
 							set type "Unknown"
 						}
-						Neuroclassifier_highlight [Neuroclassifier_find $closest] lightblue
+						Neuroclassifier_highlight [Neuroclassifier_find $closest 1] \
+							$info(classifier_ne_color)
 					} else {
 						set type "Unknown"
 					}
@@ -3574,41 +3704,55 @@ proc Neuroclassifier_processing {characteristics} {
 #
 # Neuroclassifier_reprocess goes through the events in the library in the
 # order in which they appear. We use the Neuroplayer's current processor script
-# to replace the old characteristics. When we have re-processed all the events,
-# we sort them by event type and display the sorted list.
+# to replace the old characteristics of every event, including disabled
+# events. Neither the order nor the enable flags change.
 #
-proc Neuroclassifier_reprocess {{index 0}} {
+proc Neuroclassifier_reprocess {} {
 	upvar #0 Neuroplayer_config config
 	upvar #0 Neuroplayer_info info
 
-	# Refuse to start without disturbing ordinary playback. If processing
-	# is disabled during a run, stop before jumping to the next event.
+	if {[Neuroclassifier_busy Reprocess]} {return ""}
+
+	# Refuse to start without disturbing ordinary playback.
 	if {!$config(enable_processing)} {
-		if {[info exists info(reprocessing_event_list)]} {Neuroclassifier_stop}
 		Neuroplayer_print "ERROR: Cannot reprocess events with processing disabled."
 		return ""
 	}
+	set info(reprocessing_index) 0
+	Neuroclassifier_notice
+	Neuroclassifier_reprocess_step
+	return ""
+}
 
-	if {$index == 0} {
-		if {[info exists info(reprocessing_event_list)]} {return ""}
-		set info(reprocessing_event_list) [Neuroclassifier_event_list]
-		Neuroclassifier_notice
-	}
-	if {($index > 0) && ![info exists info(reprocessing_event_list)]} {
+#
+# The jump posts a Neuroplayer Step. Post our next jump behind that Step
+# so the processor can replace the metrics in the current library row.
+#
+proc Neuroclassifier_reprocess_step {} {
+	upvar #0 Neuroplayer_config config
+	upvar #0 Neuroplayer_info info
+
+	if {![info exists info(reprocessing_index)]} {return ""}
+	if {!$config(enable_processing)} {
+		Neuroclassifier_stop
+		Neuroplayer_print "ERROR: Cannot reprocess events with processing disabled."
 		return ""
 	}
-	if {$index >= [llength $info(reprocessing_event_list)]} {
-		set event_list [lsort -increasing \
-			-index [expr $info(sii)+$info(cto)] \
-			[Neuroclassifier_event_list]]
-		Neuroclassifier_display $event_list
-		unset -nocomplain info(reprocessing_event_list)
-		Neuroclassifier_notice
+	if {$info(reprocessing_index) >= [llength $info(classifier_events)]} {
+		unset info(reprocessing_index)
+		Neuroclassifier_refresh
 		return ""
 	}
-	Neuroclassifier_jump [lindex $info(reprocessing_event_list) $index] 0
-	if {[info exists info(reprocessing_event_list)]} {
-		LWDAQ_post [list Neuroclassifier_reprocess [incr index]]
+	try {
+		Neuroclassifier_jump_index $info(reprocessing_index) 0
+	} on error {message options} {
+		unset -nocomplain info(reprocessing_index)
+		Neuroclassifier_notice
+		return -options $options $message
+	}
+	if {[info exists info(reprocessing_index)]} {
+		incr info(reprocessing_index)
+		LWDAQ_post Neuroclassifier_reprocess_step
 	}
 	return ""
 }
@@ -3626,6 +3770,7 @@ proc Neuroclassifier_compare {} {
 	upvar #0 Neuroplayer_config config
 	upvar #0 Neuroplayer_info info
 
+	if {[Neuroclassifier_busy Compare]} {return ""}
 	# Make a list of the indices of the enabled metrics within a string containing
 	# all the metrics, in the order they are listed in the classifier metrics names
 	# string.
@@ -3645,10 +3790,10 @@ proc Neuroclassifier_compare {} {
 	# configuration.
 	set tmi $config(classifier_tmi)
 	set threshold $config(classifier_threshold)
-	Neuroplayer_print "\nComparison of Library Events" purple
+	Neuroplayer_print "\nComparison of Library Events" $info(title_color)
 	Neuroplayer_print "Threshold: $threshold, index: $tmi,\
 		limit: $config(classifier_match_limit),\
-		metrics: $metric_list\." purple
+		metrics: $metric_list\." $info(title_color)
 
 	# Check that at least one metric is enabled.
 	if {[llength $index_list] == 0} {
@@ -3656,10 +3801,10 @@ proc Neuroclassifier_compare {} {
 		return ""
 	}
 
-	# Make a copy of the event library.
-	set events [Neuroclassifier_event_list]
+	# Compare only enabled reference events.
+	set events [Neuroclassifier_enabled_events]
 	if {[llength $events] == 0} {
-		Neuroplayer_print "ERROR: No events in library to compare.\n"
+		Neuroplayer_print "ERROR: No enabled events in library to compare.\n"
 		return ""
 	}
 
@@ -3733,7 +3878,7 @@ proc Neuroclassifier_compare {} {
 		}
 	}
 	Neuroclassifier_notice "Idle"
-	Neuroplayer_print "Done with $count Overlaps." purple
+	Neuroplayer_print "Done with $count Overlaps." $info(title_color)
 	return ""
 }
 
@@ -3749,6 +3894,7 @@ proc Neuroclassifier_step {} {
 	upvar #0 Neuroplayer_config config
 	upvar #0 Neuroplayer_info info
 
+	if {[Neuroclassifier_busy Step]} {return ""}
 	if {!$config(enable_processing)} {
 		Neuroplayer_print "ERROR: Processing is disabled."
 		return
@@ -3762,6 +3908,7 @@ proc Neuroclassifier_back {} {
 	upvar #0 Neuroplayer_config config
 	upvar #0 Neuroplayer_info info
 
+	if {[Neuroclassifier_busy Back]} {return ""}
 	if {!$config(enable_processing)} {
 		Neuroplayer_print "ERROR: Processing is disabled."
 		return
@@ -3775,6 +3922,7 @@ proc Neuroclassifier_continue {} {
 	upvar #0 Neuroplayer_config config
 	upvar #0 Neuroplayer_info info
 
+	if {[Neuroclassifier_busy Continue]} {return ""}
 	if {!$config(enable_processing)} {
 		Neuroplayer_print "ERROR: Processing is disabled."
 		return
@@ -3796,6 +3944,7 @@ proc Neuroclassifier_batch_classification {{state "Start"}} {
 	upvar #0 Neuroplayer_info info
 	global nbc
 
+	if {[Neuroclassifier_busy Batch_Classification]} {return ""}
 	set w $info(classifier_window)\.nbc
 
 	if {$state == "Start"} {
@@ -3810,7 +3959,7 @@ proc Neuroclassifier_batch_classification {{state "Start"}} {
 		set f [frame $w.f1]
 		pack $f -side top -fill x
 
-		label $f.fl -text "Input:" -fg blue
+		label $f.fl -text "Input:" -fg $info(label_color)
 		button $f.scf -text "Pick Files" -command {
 			set fn [LWDAQ_get_file_name 1]
 			if {$fn != ""} {
@@ -3831,27 +3980,26 @@ proc Neuroclassifier_batch_classification {{state "Start"}} {
 		entry $f.ematch -textvariable nbc(dmp)
 		pack $f.fl $f.scf $f.scd $f.lmatch $f.ematch -side left -expand yes
 
-		label $f.ofl -text "Output:" -fg blue
+		label $f.ofl -text "Output:" -fg $info(label_color)
 		set nbc(ofn) [file join $config(play_dir) "Events.txt"]
 		button $f.sof -text "Specify File" -command {
 			set fn [LWDAQ_put_file_name [file tail $nbc(ofn)]]
 			if {$fn != ""} {set nbc(ofn) $fn}
 		}
 		pack $f.ofl $f.sof -side left -expand yes
-		label $f.tl -text "Threshold:" -fg blue
+		label $f.tl -text "Threshold:" -fg $info(label_color)
 		entry $f.te -textvariable Neuroplayer_config(classifier_threshold) -width 6
 		pack $f.tl $f.te -side left
-		label $f.tmil -text "Index:" -fg blue
+		label $f.tmil -text "Index:" -fg $info(label_color)
 		entry $f.tmie -textvariable Neuroplayer_config(classifier_tmi) -width 3
 		pack $f.tmil $f.tmie -side left
 
 		set f [frame $w.f2]
 		pack $f -side top -fill x
-		label $f.cl -text "Controls:" -fg blue
+		label $f.cl -text "Controls:" -fg $info(label_color)
 		set nbc(run) 0
-		button $f.go -text "Batch Classify" -command {
-			LWDAQ_post [list Neuroclassifier_batch_classification "Classify"]
-		}
+		button $f.go -text "Batch Classify" -command \
+			[list Neuroclassifier_button Batch_Classification Classify]
 		button $f.stop -text "Stop" -command {
 			set nbc(run) 0
 		}
@@ -3871,14 +4019,14 @@ proc Neuroclassifier_batch_classification {{state "Start"}} {
 		set nbc(processing_channels) "1 2 3 4"
 		entry $f.sse -textvariable nbc(processing_channels) -width 35
 		pack $f.ssl $f.sse -side left
-		label $f.ll -text "Limit:" -fg blue
+		label $f.ll -text "Limit:" -fg $info(label_color)
 		entry $f.le -textvariable Neuroplayer_config(classifier_match_limit) \
 			-width 6
 		pack $f.le $f.ll -side right
 
 		set f [frame $w.types]
 		pack $f -side top -fill x
-		label $f.tl -text "Types:" -fg blue
+		label $f.tl -text "Types:" -fg $info(label_color)
 		pack $f.tl -side left
 		foreach {type color} $nbc(all_types) {
 			set b [string tolower $type]
@@ -3888,11 +4036,11 @@ proc Neuroclassifier_batch_classification {{state "Start"}} {
 		}
 		set nbc(exclusive) 0
 		checkbutton $f.exclusive -variable nbc(exclusive) \
-			-text "Exclusive" -fg blue
+			-text "Exclusive" -fg $info(label_color)
 		pack $f.exclusive -side right
 		set nbc(show_loss) 0
 		checkbutton $f.sl -variable nbc(show_loss) \
-			-text "Loss" -fg darkgreen
+			-text "Loss" -fg $info(label_color)
 		pack $f.sl -side right
 
 		set nbc(t) [LWDAQ_text_widget $w 110 20 1 1]
@@ -3900,13 +4048,14 @@ proc Neuroclassifier_batch_classification {{state "Start"}} {
 
 		set f [frame $w.metrics]
 		pack $f -side top -fill x
-		label $f.tl -text "Metrics:" -fg blue
+		label $f.tl -text "Metrics:" -fg $info(label_color)
 		pack $f.tl -side left
 		foreach m $config(classifier_metrics) {
 			set mlc [string tolower $m]
 			Neuroclassifier_metric_enabled $m
 			checkbutton $f.$mlc \
 				-variable Neuroplayer_info(metric_enable_$mlc) \
+				-command [list Neuroclassifier_button Enable Neuroplayer_info(metric_enable_$mlc)] \
 				-text $m
 			pack $f.$mlc -side left -expand yes
 		}
@@ -3923,7 +4072,7 @@ proc Neuroclassifier_batch_classification {{state "Start"}} {
 			LWDAQ_print $nbc(t) "ERROR: Specify output files."
 			return ""
 		}
-		set entire_classifier_library [Neuroclassifier_event_list]
+		set entire_classifier_library [Neuroclassifier_enabled_events]
 		set classifier_library [list]
 		set selected_types ""
 		if {$nbc(exclusive)} {
@@ -3964,7 +4113,7 @@ proc Neuroclassifier_batch_classification {{state "Start"}} {
 		set nbc(run) 1
 		set nbc(setup) 1
 
-		LWDAQ_print $nbc(t) "Start Classification" purple
+		LWDAQ_print $nbc(t) "Start Classification" $info(title_color)
 		set metrics_start [expr $info(cbo)+1]
 		set metrics_end [expr $info(cbo)+[llength $config(classifier_metrics)]]
 		set match_count 0
@@ -4028,7 +4177,7 @@ proc Neuroclassifier_batch_classification {{state "Start"}} {
 			# and new events.
 			foreach c [split $characteristics \n] {
 				if {!$nbc(run) || ![winfo exists $w]} {
-					LWDAQ_print $nbc(t) "Aborted\n" purple
+					LWDAQ_print $nbc(t) "Aborted\n" $info(title_color)
 					close $of
 					return ""
 				}
@@ -4084,7 +4233,7 @@ proc Neuroclassifier_batch_classification {{state "Start"}} {
 			# the event counts for each selected channel and selected event type.
 			for {set id $info(min_id)} {$id <= $info(max_id)} {incr id} {
 				if {$nbc(en_$id)} {
-					LWDAQ_print -nonewline $nbc(t) "$id " purple
+					LWDAQ_print -nonewline $nbc(t) "$id " $info(title_color)
 					foreach {type color} $nbc(all_types) {
 						if {[info exists nbc($type)] && $nbc($type)} {
 							LWDAQ_print -nonewline $nbc(t) "[set match_count_$id\_$type] "
@@ -4092,7 +4241,7 @@ proc Neuroclassifier_batch_classification {{state "Start"}} {
 					}
 					if {$nbc(show_loss)} {
 						LWDAQ_print -nonewline $nbc(t) \
-							"[set loss_count_$id] [set count_$id] " darkgreen
+							"[set loss_count_$id] [set count_$id] " $info(label_color)
 					}
 				}
 			}
@@ -4104,14 +4253,14 @@ proc Neuroclassifier_batch_classification {{state "Start"}} {
 			$total_loss_count with signal loss,\
 			$event_count passed the threshold test,\
 			$match_count matched types."
-		LWDAQ_print $nbc(t) "Done." purple
+		LWDAQ_print $nbc(t) "Done." $info(title_color)
 		set nbc(run) 0
 	}
 	return ""
 }
 
 #
-# Neuroclassifier_save writes the reference events in the library to
+# Neuroclassifier_save writes only the enabled events in the library to
 # a file, one event per line. If we do not specify a file name, the routine
 # opens a file browser and suggests the name Event_Library.txt.
 #
@@ -4119,13 +4268,19 @@ proc Neuroclassifier_save {{name ""}} {
 	upvar #0 Neuroplayer_config config
 	upvar #0 Neuroplayer_info info
 
+	if {[Neuroclassifier_busy Save]} {return ""}
 	if {$name == ""} {set name [LWDAQ_put_file_name "Event_Library.txt"]}
 	if {$name == ""} {return ""}
 
-	set event_list [Neuroclassifier_event_list]
+	set event_list [Neuroclassifier_enabled_events]
 	set f [open $name w]
 	foreach event $event_list {puts $f "$event"}
 	close $f
+	set omitted [expr {[llength $info(classifier_events)] - [llength $event_list]}]
+	if {$omitted > 0} {
+		Neuroplayer_print "WARNING: Omitted $omitted disabled event(s) from\
+			[file tail $name]. Use <E> to enable them and save again."
+	}
 	return ""
 }
 
@@ -4139,6 +4294,7 @@ proc Neuroclassifier_load {{name ""}} {
 	upvar #0 Neuroplayer_info info
 	global LWDAQ_Info
 
+	if {[Neuroclassifier_busy Load]} {return ""}
 	if {($config(classifier_library) != "") \
 		&& [file exists [file dirname $config(classifier_library)]]} {
 		set LWDAQ_Info(working_dir) [file dirname $config(classifier_library)]
@@ -4179,6 +4335,22 @@ proc Neuroclassifier_load {{name ""}} {
 
 	set config(classifier_library) $name
 	Neuroclassifier_display $event_list
+	return ""
+}
+
+#
+# Neuroclassifier_reload reads the last selected library without opening
+# the file browser. A successful reload discards unsaved changes.
+#
+proc Neuroclassifier_reload {} {
+	upvar #0 Neuroplayer_config config
+
+	if {[Neuroclassifier_busy Reload]} {return ""}
+	if {$config(classifier_library) == ""} {
+		Neuroplayer_print "WARNING: No event library specified. Use Load to select one."
+		return ""
+	}
+	Neuroclassifier_load $config(classifier_library)
 	return ""
 }
 
@@ -4721,20 +4893,20 @@ proc Neuroplayer_clock {} {
 	toplevel $w
 	wm title $w "Clock Panel, Neuroplayer $info(version)"
 
-	label $w.pl -text "Archive Play Time" -fg blue -width 20
+	label $w.pl -text "Archive Play Time" -fg $info(label_color) -width 20
 	label $w.plc -textvariable Neuroplayer_info(play_datetime)
 	button $w.pli -text "Insert" -command {
 		set Neuroplayer_config(jump_to_datetime) \
 			$Neuroplayer_info(play_datetime)
 	}
-	label $w.al -text "Archive Start Time" -fg blue
+	label $w.al -text "Archive Start Time" -fg $info(label_color)
 	label $w.alc -textvariable Neuroplayer_info(start_datetime)
 	button $w.ali -text "Insert" -command {
 		set Neuroplayer_config(jump_to_datetime) \
 			$Neuroplayer_info(start_datetime)
 	}
 	button $w.jl -text "Jump to Time" -command [list LWDAQ_post \
-		[list Neuroplayer_clock_jump]] -fg blue
+		[list Neuroplayer_clock_jump]]
 	entry $w.jlc -textvariable Neuroplayer_config(jump_to_datetime) -width 20
 	button $w.jli -text "Now" -command {
 		set Neuroplayer_config(jump_to_datetime) \
@@ -4791,7 +4963,8 @@ proc Neuroexporter_open {} {
 	# The controls frame.
 	set f [frame $w.control]
 	pack $f -side top -fill x
-	label $f.notice -textvariable Neuroplayer_info(export_state) -fg blue -width 10
+	label $f.notice -textvariable Neuroplayer_info(export_state) \
+		-fg $info(notice_color) -width 10
 	button $f.export -text "Start" -command {LWDAQ_post "Neuroexporter_export Start"}
 	button $f.stop -text "Abort" -command "Neuroexporter_export Abort"
 	pack $f.notice $f.export $f.stop -side left -expand yes
@@ -5319,7 +5492,8 @@ proc Neuroexporter_ndf_combine {} {
 	}
 
 	if {$debug} {
-		LWDAQ_print -nonewline $info(export_text) "$info(export_timestamp) " green
+		LWDAQ_print -nonewline $info(export_text) \
+			"$info(export_timestamp) " $info(debug_color)
 	}
 
 	set ts $info(export_timestamp)
@@ -5393,7 +5567,7 @@ proc Neuroexporter_export {{cmd "Start"}} {
 		if {$info(export_state) != "Idle"} {
 			LWDAQ_print $t "Aborting export at\
 				play time $config(play_time) s in archive\
-				[file tail $config(play_file)].\n" purple
+				[file tail $config(play_file)].\n" $info(title_color)
 		}
 		Neuroplayer_command "Stop"
 		LWDAQ_process_stop $info(export_concat_pid)
@@ -5497,7 +5671,7 @@ proc Neuroexporter_export {{cmd "Start"}} {
 			- [Neuroplayer_clock_convert $info(start_datetime)]]]
 		LWDAQ_print $t "\nStarting export of $duration_s s\
 			from $info(export_start_s) s,\
-			$config(export_start_datetime)." purple
+			$config(export_start_datetime)." $info(title_color)
 		LWDAQ_print $t "Export directory \"$config(export_dir)\"."
 
 		# If we are playing an NDF, not just exporting video, we set up the playback
@@ -6287,7 +6461,7 @@ proc Neuroexporter_export {{cmd "Start"}} {
 				# Either execute a Repeat or a Video command.
 				if {[llength $info(export_vfl)] == 0} {
 					LWDAQ_print $t "Export complete in\
-						[expr [clock seconds] - $info(export_run_start)] s." purple
+						[expr [clock seconds] - $info(export_run_start)] s." $info(title_color)
 					LWDAQ_post "Neuroexporter_export Repeat"
 				} else {
 					LWDAQ_post "Neuroexporter_export Video"
@@ -6377,7 +6551,7 @@ proc Neuroexporter_export {{cmd "Start"}} {
 				file rename -force Export.mp4 $export_file
 			} error_message]} {
 				LWDAQ_print $t "ERROR: Cannot complete video export, $error_message"
-				if {$log != ""} {LWDAQ_print $t $log green}
+				if {$log != ""} {LWDAQ_print $t $log $info(debug_color)}
 				catch {close $elf}
 				Neuroexporter_export Abort
 				return ""
@@ -6393,7 +6567,7 @@ proc Neuroexporter_export {{cmd "Start"}} {
 
 			# Report, change state to Wait and call Repeat command.
 			LWDAQ_print $t "Export complete in\
-				[expr [clock seconds] - $info(export_run_start)] s." purple
+				[expr [clock seconds] - $info(export_run_start)] s." $info(title_color)
 			set info(export_state) "Wait"
 			LWDAQ_post "Neuroexporter_export Repeat"
 			return ""
@@ -6524,11 +6698,11 @@ proc Neuroplayer_calibration {{name ""}} {
 	}
 	pack $f.rstclr -side top
 
-	label $f.lsel -text "Include String:" -fg blue
+	label $f.lsel -text "Include String:" -fg $info(label_color)
 	entry $f.einc -textvariable Neuroplayer_config(calibration_include) -width 35
 	pack $f.lsel $f.einc -side top
 
-	label $f.bpl -text "Baseline Power Control:" -fg blue
+	label $f.bpl -text "Baseline Power Control:" -fg $info(label_color)
 	pack $f.bpl -side top
 
 	set f [frame $w.controls.f1  -border 4]
@@ -6553,7 +6727,7 @@ proc Neuroplayer_calibration {{name ""}} {
 	set f [frame $w.controls.f3 -border 4]
 	pack $f -side top -fill both
 
-	label $f.lname -text "Name for Metadata Reads and Writes:" -fg blue
+	label $f.lname -text "Name for Metadata Reads and Writes:" -fg $info(label_color)
 	pack $f.lname -side top
 	entry $f.name -textvariable Neuroplayer_config(bp_name)
 	pack $f.name -side top
@@ -6561,7 +6735,7 @@ proc Neuroplayer_calibration {{name ""}} {
 	set f [frame $w.controls.f4 -border 4]
 	pack $f -side top -fill both
 
-	label $f.lplayback -text "Playback Strategy:" -fg blue
+	label $f.lplayback -text "Playback Strategy:" -fg $info(label_color)
 	pack $f.lplayback -side top
 	checkbutton $f.autoreset -variable Neuroplayer_config(bp_autoreset) \
 		-text "Reset Baselines on Playback Start"
@@ -6576,7 +6750,7 @@ proc Neuroplayer_calibration {{name ""}} {
 	set f [frame $w.controls.f5 -border 4]
 	pack $f -side top -fill both
 
-	label $f.ljump -text "Jumping Strategy:" -fg blue
+	label $f.ljump -text "Jumping Strategy:" -fg $info(label_color)
 	pack $f.ljump -side top
 	radiobutton $f.jumpread -variable Neuroplayer_config(jump_strategy) \
 		-text "Read Baselines from Metadata" -value "read"
@@ -6612,9 +6786,9 @@ proc Neuroplayer_calibration {{name ""}} {
 		if {$count % $config(activity_rows) == 0} {
 			set f [frame $w.calib$count -relief groove -border 4]
 			pack $f -side left -fill y -expand 1
-			label $f.id -text "ID" -fg purple
-			label $f.color -text "  " -fg purple
-			label $f.baseline -text "BP" -fg purple
+			label $f.id -text "ID" -fg $info(title_color)
+			label $f.color -text "  " -fg $info(title_color)
+			label $f.baseline -text "BP" -fg $info(title_color)
 			grid $f.id $f.color $f.baseline -sticky ew
 			incr count
 		}
@@ -6787,7 +6961,7 @@ proc Neuroplayer_activity {} {
 	pack $ff -side top -fill x -expand 1
 
 	# Controls.
-	label $ff.include -text "Include Channels:" -fg blue
+	label $ff.include -text "Include Channels:" -fg $info(label_color)
 	pack $ff.include -side left -expand yes
 	entry $ff.string -textvariable Neuroplayer_config(activity_include) -width 35
 	pack $ff.string -side left -expand yes
@@ -6848,11 +7022,11 @@ proc Neuroplayer_activity {} {
 		if {$count % $config(activity_rows) == 0} {
 			set f [frame $ff.column_$count -relief groove -border 4]
 			pack $f -side left -fill y -expand 1
-			label $f.id -text "ID" -fg purple
-			label $f.cc -text "   " -fg purple
-			label $f.csps -text "Qty" -fg purple
-			label $f.msps -text "SPS" -fg purple
-			label $f.alert -text "State" -fg purple
+			label $f.id -text "ID" -fg $info(title_color)
+			label $f.cc -text "   " -fg $info(title_color)
+			label $f.csps -text "Qty" -fg $info(title_color)
+			label $f.msps -text "SPS" -fg $info(title_color)
+			label $f.alert -text "State" -fg $info(title_color)
 			grid $f.id $f.cc $f.csps $f.msps $f.alert -sticky ew
 			incr count
 		}
@@ -7307,7 +7481,7 @@ proc Neuroplayer_play {{command ""}} {
 
 	# Stop can cancel reprocessing during LWDAQ_support. In that case we must
 	# not pass the interrupted step to the ordinary classification handler.
-	set reprocess_step [info exists info(reprocessing_event_list)]
+	set reprocess_step [info exists info(reprocessing_index)]
 
 	# Configure the event queue for slow or fast play.
 	if {$config(slow_play)} {
@@ -8206,7 +8380,7 @@ proc Neuroplayer_play {{command ""}} {
 			}
 		}
 		if {![LWDAQ_is_error_result $result] \
-				&& ([info exists info(reprocessing_event_list)] \
+				&& ([info exists info(reprocessing_index)] \
 					|| (!$reprocess_step && [winfo exists $info(classifier_window)]))} {
 			Neuroclassifier_processing $result
 		}
@@ -9153,7 +9327,8 @@ proc Neuroplayer_open {} {
 	frame $f
 	pack $f -side top -fill x
 
-	label $f.notice -textvariable Neuroplayer_info(play_state) -fg blue -width 8
+	label $f.notice -textvariable Neuroplayer_info(play_state) \
+		-fg $info(notice_color) -width 8
 	set info(play_notice) $f.notice
 	pack $f.notice -side left -expand yes
 
@@ -9309,7 +9484,7 @@ proc Neuroplayer_open {} {
 	pack $f.cb -side left -expand yes
 	button $f.clock -text "Clock" -command "LWDAQ_post Neuroplayer_clock"
 	pack $f.clock -side left -expand yes
-	button $f.export -text "Export" -command "LWDAQ_post Neuroexporter_open"
+	button $f.export -text "Exporter" -command "LWDAQ_post Neuroexporter_open"
 	pack $f.export -side left -expand yes
 	button $f.tb -text "Tracker" -command "LWDAQ_post Neurotracker_open"
 	pack $f.tb -side left -expand yes
@@ -9346,7 +9521,7 @@ proc Neuroplayer_open {} {
 		[list LWDAQ_post {Neuroplayer_jump Previous_NDF 0}]
 	LWDAQ_bind_command_key $b less \
 		[list LWDAQ_post {Neuroplayer_jump Current_NDF 0}]
-	$info(text) tag configure textbutton -background cyan
+	$info(text) tag configure textbutton -background $info(textbutton_color)
 	$info(text) tag bind textbutton <Enter> {%W configure -cursor arrow}
 	$info(text) tag bind textbutton <Leave> {%W configure -cursor xterm}
 
