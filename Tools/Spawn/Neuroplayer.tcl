@@ -7346,14 +7346,14 @@ proc Neuroplayer_play {{command ""}} {
 		return ""
 	}
 
-	# During continuous playback, preserve Wait until we have enough data
+	# When retrying Play or Step, preserve Wait until we have enough data
 	# for the next interval or switch to another archive.
-	if {$info(play_state) == "Play"} {
-		if {$info(play_activity) != "Wait"} {
+	if {($info(play_activity) != "Wait") || ($info(play_state) ni {Play Step})} {
+		if {$info(play_state) == "Play"} {
 			Neuroplayer_notice Play
+		} else {
+			Neuroplayer_notice Busy
 		}
-	} else {
-		Neuroplayer_notice Busy
 	}
 
 	# Format the play time variable and save the play interval.
