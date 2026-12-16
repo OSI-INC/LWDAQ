@@ -848,6 +848,19 @@ proc LWDAQ_set_bg {widget color} {
 }
 
 #
+# LWDAQ_get_bg takes the name of a widget and returns its background color.
+# This routine is safe to call when running in no-graphics. If we are not
+# running in graphics, the routine returns an empty string.
+#
+proc LWDAQ_get_bg {widget} {
+	if {[winfo exists $widget]} {
+		return [$widget cget -bg]
+	} else {
+		return ""
+	}
+}
+
+#
 # LWDAQ_set_fg takes the name of a widget and makes sure its foreground color is
 # set to "color". If the foreground is already "color", the routine does
 # nothing. If graphics are disabled, the routine does nothing. This routine
@@ -863,6 +876,19 @@ proc LWDAQ_set_fg {widget color} {
 		}
 	}
 	return ""
+}
+
+#
+# LWDAQ_get_fg takes the name of a widget and returns its foreground color.
+# This routine is safe to call when running in no-graphics. If we are not
+# running in graphics, the routine returns an empty string.
+#
+proc LWDAQ_get_fg {widget} {
+	if {[winfo exists $widget]} {
+		return [$widget cget -fg]
+	} else {
+		return ""
+	}
 }
 
 #
