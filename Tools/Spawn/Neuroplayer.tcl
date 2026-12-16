@@ -2626,22 +2626,6 @@ proc Neuroplayer_overview_newndf {step} {
 }
 
 #
-# Neuroclassifier_busy tells us if the Classifier is refreshing or
-# reprocessing the library. With a command name, report a rejected command.
-# Without one, we can check the state silently.
-#
-proc Neuroclassifier_busy {{command ""}} {
-	upvar #0 Neuroplayer_info info
-
-	set busy [expr {[info exists info(refresh_index)] \
-		|| [info exists info(reprocessing_index)]}]
-	if {$busy && ($command != "")} {
-		Neuroplayer_print "ERROR: Cannot \"$command\", the Event Classifier is busy."
-	}
-	return $busy
-}
-
-#
 # Neuroclassifier_button checks the command at the time of the click. We
 # check again in each public procedure, because the Classifier may become
 # busy before a queued command executes, or the call may come from Tcl.
@@ -2841,6 +2825,49 @@ proc Neuroclassifier_notice {{text ""} {fg white} {bg black}} {
 	}
 	$info(classifier_notice) configure -text $text -fg $fg -bg $bg
 	return ""
+}
+
+#
+# Neuroclassifier_busy tells us if the Classifier is refreshing or
+# reprocessing the library. With a command name, report a rejected command.
+# Without one, we can check the state silently.
+#
+proc Neuroclassifier_busy {{command ""}} {
+	upvar #0 Neuroplayer_info info
+
+	set busy [expr {[info exists info(refresh_index)] \
+		|| [info exists info(reprocessing_index)]}]
+	if {$busy && ($command != "")} {
+		Neuroplayer_print "ERROR: Cannot \"$command\", the Event Classifier is busy."
+	}
+	return $busy
+}
+
+#
+# Neuroclassifier_active tells us if the Classifier is performing classification
+# on each new interval the Neuroplayer loads. We want to be able to classify
+# even when the Classifier window is closed, because we may have an event
+# handler running. If we are running without graphics, we may want to get the
+# results of classification while processing, so we have an enable_classifier
+# flag to invoke classification for command-line operation.
+#
+proc Neuroclassifier_active {} {
+	upvar #0 Neuroplayer_info info
+	upvar #0 Neuroplayer_config config
+
+	set active 0
+	if {$config(enable_processing)} {
+		if {[info exists info(reprocessing_index)]} {
+			set active 1
+		} elseif {[winfo exists $info(classifier_window)]} {
+			set active 1
+		} elseif {$info(enable_classifier)} {
+			set active 1
+		} elseif {$info(enable_handler) && ($info(handler_script) != "")} {
+			set active 1
+		}
+	}
+	return $active
 }
 
 #
@@ -3064,28 +3091,28 @@ proc Neuroclassifier_display_event {index {toggle_only 0}} {
 	# This routine is relevant only when the classifier window is open, because it
 	# deals only with graphical display.
 	if {![winfo exists $info(classifier_window)]} {return ""}
-	
+
 	# Don't try to display a non-existent event.
 	if {($index < 0) || ($index >= [llength $info(classifier_events)])} {
 		return ""
 	}
-	
+
 	# Get the text widget name, look up the event, and create the line number that
 	# corresponds to the event in the text widget.
 	set t $info(classifier_text)
 	set event [lindex $info(classifier_events) $index]
 	set line [expr $index + 1]
-	
+
 	# Stop may have interrupted Refresh, or the window may have reopened
 	# during reprocessing. Never append a row beyond a gap in the display.
 	if {[$t compare $line.0 > end-1c]} {return ""}
 	if {$toggle_only && ([$t tag ranges toggle_$line] == "")} {return ""}
 
 	# Determine if the event is enabled or disabled and set our button text to
-	# match.	
+	# match.
 	set enabled [lindex $info(classifier_enable_list) $index]
 	set button [expr {$enabled ? "<D>" : "<E>"}]
-	
+
 	# If the event is already displayed, we delete the characters in its display
 	# line without deleting the line itself, and then display the event in the
 	# same line. We will leave the row and scroll position intact. If the event
@@ -3117,7 +3144,7 @@ proc Neuroclassifier_display_event {index {toggle_only 0}} {
 	} finally {
 		$t configure -state disabled
 	}
-	
+
 	# A disabled event we tag as disabled and we delete its point, if any, in
 	# the map.
 	if {!$enabled} {
@@ -3524,14 +3551,17 @@ proc Neuroclassifier_classify {metrics setup} {
 # library, a first metric of zero indicates Loss. Otherwise, we classify the
 # event as Normal if it fails the threshold test. If it passes, we assign it the
 # type of the closest library event within the match limit, or Unknown if there
-# is no such event. We plot each event on the map.
+# is no such event. We plot each event on the map. The routine composes a list
+# of channel numbers with their classifications and returns this list to the
+# caller. When running without graphics, the caller can use this list as the
+# classification output.
 #
 proc Neuroclassifier_processing {characteristics} {
 	upvar #0 Neuroplayer_config config
 	upvar #0 Neuroplayer_info info
 
 	set reprocessing [info exists info(reprocessing_index)]
-	if {!$reprocessing && ![winfo exists $info(classifier_window)]} {return ""}
+	set classifications [list]
 
 	# We check to see if the processor has modified the metric list.
 	# if so, we refresh the plot coordinate menus and the metric
@@ -3569,8 +3599,11 @@ proc Neuroclassifier_processing {characteristics} {
 		$t tag delete hilite
 	}
 
-	# Look up each channel's interval in the reference library.
+	# Look up each channel's interval in the reference library and process, classify
+	# and handle as needed.
 	foreach idc $idcs {
+		set event ""
+		set closest ""
 		set id [lindex $idc 0]
 		set index [Neuroclassifier_find [list $fn $pt $id] [expr {!$reprocessing}]]
 
@@ -3679,6 +3712,10 @@ proc Neuroclassifier_processing {characteristics} {
 				"$fn $pt $id $type [lrange $idc $info(cbo) end]"
 		}
 
+		# Add the classification of this interval to our list of interval
+		# classifications.
+		lappend classifications [list $id $type]
+
 		# If we have defined an event handler script, we execute it now
 		# at the local scope, so that the script has access to the variables
 		# type, id, fn, pt, closest, event, and of course the info and config
@@ -3700,7 +3737,9 @@ proc Neuroclassifier_processing {characteristics} {
 			set info(classifier_continue) 0
 		}
 	}
-	return ""
+
+	# Return the classifications.
+	return $classifications
 }
 
 #
@@ -8293,6 +8332,8 @@ proc Neuroplayer_play {{command ""}} {
 	# script, provided it is enabled, and after that we export the signal, if
 	# the exporter is running.
 	set info(play_time_copy) $config(play_time)
+	set info(handler_script) ""
+	set info(classifier_results) [list]
 	foreach info(channel_code) $selected_channels {
 		set info(channel_num) [lindex [split $info(channel_code) :] 0]
 		if {![string is integer -strict $info(channel_num)] \
@@ -8381,10 +8422,11 @@ proc Neuroplayer_play {{command ""}} {
 				}
 			}
 		}
+
 		if {![LWDAQ_is_error_result $result] \
-				&& ([info exists info(reprocessing_index)] \
-					|| (!$reprocess_step && [winfo exists $info(classifier_window)]))} {
-			Neuroclassifier_processing $result
+				&& [Neuroclassifier_active] \
+				&& (!$reprocess_step || [info exists info(reprocessing_index)])} {
+			set info(classifier_results) [Neuroclassifier_processing $result]
 		}
 
 	} else {
