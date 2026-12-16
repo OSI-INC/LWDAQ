@@ -1,7 +1,7 @@
 # Long-Wire Data Acquisition Software (LWDAQ)
 #
 # Copyright (C) 2005-2021 Kevan Hashemi, Brandeis University
-# Copyright (C) 2022-2025 Kevan Hashemi, Open Source Instruments Inc.
+# Copyright (C) 2022-2026 Kevan Hashemi, Open Source Instruments Inc.
 # 
 # This program is free software: you can redistribute it and/or modify it under
 # the terms of the GNU General Public License as published by the Free Software
@@ -155,7 +155,7 @@ proc LWDAQ_socket_open {target {protocol ""}} {
 		"Waiting for connection to $addr\:$port\."
 	set cmd_id [after $info(tcp_timeout_ms) [list set $vwait_var_name \
 		"Timeout waiting for $sock connection to $addr\:$port\."]]
-	fileevent $sock writable [list set $vwait_var_name \
+	fileevent $sock writable [list LWDAQ_socket_writable $sock $cmd_id $vwait_var_name \
 		"Received connection $sock to $addr\:$port\."]
 	LWDAQ_vwait $vwait_var_name
 	fileevent $sock writable {}
@@ -206,6 +206,23 @@ proc LWDAQ_socket_open {target {protocol ""}} {
 	lappend info(open_sockets) $sock_info
 	
 	return $sock
+}
+
+#
+# LWDAQ_socket_writable reports the completion of a connection attempt.
+# While a menu is open, Tcl can service the same writable socket repeatedly
+# before LWDAQ_vwait returns. Remove the file event and its timeout as soon
+# as the socket becomes writable, preserving any prior timeout or abort.
+#
+proc LWDAQ_socket_writable {sock cmd_id vwait_var_name message} {
+	upvar #0 $vwait_var_name vwait_var
+
+	fileevent $sock writable {}
+	after cancel $cmd_id
+	if {[string match "Waiting*" $vwait_var]} {
+		set vwait_var $message
+	}
+	return ""
 }
 
 #
@@ -327,57 +344,160 @@ proc LWDAQ_socket_flush {sock} {
 # LWDAQ_socket_read_partial is designed to be called by a readable file event
 # during a non-blocking read operation. We pass it the total size of the data
 # block we want to assemble, the name of a unique global data buffer, and the
-# name of a unique global vwait status message. If the size is "line", rather
-# than an integer, we read all available bytes. Otherwise we try to read as many
-# bytes as we need to complete "size" bytes, knowing how many bytes we have so
-# far accumulated in the data buffer. The routine first checks the status of the
-# socket, because the socket may have generated a "readable" event because the
-# peer closed the socket. In the event of an error, the routine sets the status
-# message with an error description and returns without reading the socket.
-# Otherwise, it reads and appends the data it reads to the data buffer. It
-# returns and empty string to indicate no error.
+# name of a unique global vwait status message. If the size is "line", we read
+# one byte, our intention being to keep reading until we receive a newline
+# character, at which point we stop. If the size is an integer, we read until we
+# accumulate that number of bytes. We can call the routine with the timeout flag
+# set or cleared. If set, the call is assumed to be a timeout commmand set up by
+# the routine managing the socket read. If cleared, the call is assumed to be a
+# readable event callback. For a timeout call, we check to see if the socket
+# exists, and if it doesn't, we assume it has been closed and we abort. For a
+# readable call, we read and accumulate data, up to either a newline or the
+# requested number of bytes.
 #
-proc LWDAQ_socket_read_partial {sock size data_name vwait_var_name} {
+proc LWDAQ_socket_read_partial {sock size data_name vwait_var_name {timeout 0}} {
 	global LWDAQ_Info
 	upvar #0 $data_name data
 	upvar #0 $vwait_var_name vwait_var
 
- 	set status [fconfigure $sock -error]
-	if {$status != ""} {set vwait_var "socket error, $status"}
-	if {![string match "Reading*" $vwait_var]} {return ""}
+	# Construct the timeout command associated with this socket. We are most likely
+	# going to cancel this command or refresh its timer. But there is one circumstance
+	# under which we leave it untouched: when the length of data we get is zero bytes,
+	# which is in theory possible if a timemout version of this routine consumes the
+	# available data before the interim version is called.
+	set timeout_cmd [list LWDAQ_socket_read_partial $sock $size \
+		$data_name $vwait_var_name 1]
+
+	# If we arrive in this routine because of a timeout command, it is possible
+	# that LWDAQ reset may already have closed the socket and aborted the wait.
+	# We set the vwait message to show a closure and return. The socket will
+	# never be readable again and the timeout has already occured. We don't need
+	# to cancel any pending events.
+	if {$timeout && [lsearch -exact [file channels] $sock] < 0} {
+		if {[string match "Reading*" $vwait_var]} {
+			set vwait_var "socket closed while reading from $sock"
+		}
+		return ""
+	}
 	
-	if {[string is integer $size]} {
- 		set vwait_var "Reading [expr $size - [string length $data]]\
- 			of $size bytes from $sock"
-		set new_data [read $sock [expr $size - [string length $data]]]
-	} {
- 		set vwait_var "Reading characters from $sock"
-		set new_data [read $sock 1]
+	# If our vwait variable does not contain the reading key string, this is
+	# because a LWDAQ reset has reset all the vwait variables, so we cancel the
+	# pending timeout, if it exists, and clear the readable event before
+	# aborting.
+	if {![string match "Reading*" $vwait_var]} {
+		fileevent $sock readable {}
+		after cancel $timeout_cmd
+		return ""
 	}
-	if {[string length $new_data] > 0} {
-		append data $new_data
+
+	# If the size is an integer, we can calculate immediately how many bytes we 
+	# need to read. Otherwise we read one byte.
+	set binary_read [string is integer $size]
+	if {$binary_read} {
+		set remaining [expr $size - [string length $data]]
+	} else {
+		set remaining 1
 	}
+	
+	# Check the status of the socket before we do anything with it.
+	set status [fconfigure $sock -error]
+	
+	# Any status message means an error has occured, so we are going
+	# to abort the read.
+	set message ""
+	if {$status != ""} {
+		set message "socket error, $status"
+	} 
+	
+	# Try to read from the socket all the bytes we want.
+	if {$message == ""} {
+		if {[catch {
+			set new_data [read $sock $remaining]
+		} error_message]} {
+			set message "socket error, $error_message"
+		}
+	}
+	
+	# If we still need bytes, but we received at least one byte, then we refresh
+	# the timeout command and return.
+	if {$message == ""} {
+		if {[string length $new_data] > 0} {
+			append data $new_data
+			if {$binary_read} {
+				set complete [expr {[string length $data] == $size}]
+			} else {
+				set complete [expr {$new_data eq "\n"}]
+			}
+			if {!$complete} {
+				after cancel $timeout_cmd
+				after $LWDAQ_Info(tcp_timeout_ms) $timeout_cmd
+				return ""
+			} else {
+				if {$binary_read} {
+					set message "Read complete"
+				} else {
+					set message "Read [string length $data] characters"
+				}
+			}
+		}
+	}
+	
+	# If the message string is empty, that is because we received zero bytes
+	# when we tried to read from the socket. Maybe the socket was closed
+	# by the peer.
+	if {$message == ""} {
+		if {[eof $sock]} {
+			set message "socket closed by peer while reading from $sock"
+		}
+	}
+	
+	# If this is not a timeout call, we return now because we have no sign
+	# of an error, just a zero-byte read despite the file being readable.
+	if {$message == ""} {
+		if {!$timeout} {
+			return ""
+		}
+	}
+	
+	# This is a timeout call and we don't have a message yet, so a timeout
+	# has occurred and we did not get any data in this final effort to read
+	# from the socket. Compose a suitable timeout message.
+	if {$message == ""} {
+		 if {!$binary_read} {
+			set message "Timeout reading line from $sock"
+		} elseif {$remaining == $size} {
+			set message "Timeout reading $size bytes from $sock"
+		} else {
+			set message "Timeout reading $remaining of $size bytes from $sock"
+		}
+	}
+
+	# At this point, we have a message string and we are done with reading, 
+	# either because of a timeout or because we have all the bytes we need.
+	# So we clear the readable event, cancel the timeout, and set the vwait
+	# variable with our message.
+	fileevent $sock readable {}
+	after cancel $timeout_cmd
+	set vwait_var $message
 	return ""
 }
 
 #
 # LWDAQ_socket_read reads $size bytes from the input buffer of $sock. If the
-# blocking_sockets flag is set, LWDAQ will freeze while the read takes place.
-# But if this same flag is cleared, LWDAQ will read the data as it arrives, and
-# while it is waiting, it will respond to menu and window events. The routine
-# collects all the necessary fragments together and returns them. Use this
-# routine with sockets opened by the LWDAQ_socket_open command. If the size
-# parameter is not an integer, but instead the word "line", we read characters
-# from the socket until we get a newline character. In all cases, if the peer
-# closes the socket, or some other interruption occurs, the routine generates a
-# Tcl error and returns an informative error message. During non-blocking
-# reads, this routine uses LWDAQ_socket_read_partial.
+# blocking_sockets flag is set, LWDAQ will freeze while the read takes place,
+# otherwise it will read the data as it arrives, and while it is waiting, it
+# will respond to menu and window events. The routine concatenates all necessary
+# fragments together and returns them. Use this routine with sockets opened by
+# the LWDAQ_socket_open command. If the size parameter is not an integer, but
+# instead the word "line", we read characters from the socket until we get a
+# newline character. During non-blocking reads, this routine uses
+# LWDAQ_socket_read_partial.
 #
 proc LWDAQ_socket_read {sock size} {
 	global LWDAQ_Info
 	
 	# Check to see if the socket has any problems. If it does, we abandon the
-	# read, close the socket, and report and error that includes the socket
+	# read, close the socket, and report an error that includes the socket
 	# status, if the socket exists.
 	if {[catch {set status [fconfigure $sock -error]} error_result]} {
 		error "socket error, $error_result"
@@ -393,103 +513,56 @@ proc LWDAQ_socket_read {sock size} {
 
 	# Non-blocking sockets are our default and preferred style of socket. As we
 	# read from them, we are able to update windows, respond to mouse events,
-	# and accept a command to abort the read. Our objective is to read "size"
-	# bytes from the socket, but we do not want to attempt the read until at
-	# least one byte of data is available in the socket. Any time there is data
-	# available in the socket, we will read all the data from the socket, or as
-	# much as we need to complete "size" bytes of data, whichever is less. When
-	# data is available in the socket, the Tcl event loop generates a "readable"
-	# file event for the socket. We associate with this event our partial-read
-	# routine, which append the new data to our accumulating block of "size"
-	# bytes. When we have all the bytes we want, we dissociate our partial-read
-	# routine from the socket's "readable" event, and return the data. Error
-	# handling takes place in the read loop, where we reset a timeout delay
-	# every time we see more data arrive, and in the partial read routine, where
-	# we check the status of the socket before reading. If the peer closes the
-	# socket, this generates a "readable" event, but the socket status will be
-	# an error message. The error messages will be recorded in a global, unique
-	# vwait variable. We use the LWDAQ vwait_var_name routine to generate this
-	# variable name, because all such variables are automatically displayed in
-	# our System Monitor panel, which allows us to watch the progress of the
-	# unblocking socket read.
-	if {!$LWDAQ_Info(blocking_sockets) && [string is integer $size]} {
+	# and accept a command to abort the read. We read as many bytes as are
+	# available, up to the number required to complete the block. When data is
+	# available in the socket, the Tcl event loop generates a "readable" file
+	# event for the socket. We associate with this event our partial-read
+	# routine, which appends the new data to our accumulating block. We wait
+	# once for the entire block or line. Only completion, error, timeout, or
+	# abort writes to the wait variable, so the partial-read routine can keep
+	# collecting data even while a menu is open. The System Monitor displays the
+	# wait variable for the duration of the read. To implement our timeout, the
+	# partial-read routine can be called with or without a timeout flag, and we
+	# install a call to the routine with the timeout flag set as our timeout
+	# command. The timeout command makes one final attempt to read from the
+	# socket because menu activity can delay the processing of readable events
+	# even while timeout commands continue to execute. When the partial-read
+	# routine completes the read, it sets the vwait variable to a message
+	# beginning with "Read ". Any other message returned by LWDAQ_vwait
+	# indicates an error or an abort.
+	if {!$LWDAQ_Info(blocking_sockets)} {
 		fconfigure $sock -buffering full -translation binary
 		set vwait_var_name [LWDAQ_vwait_var_name]
 		set data_name $sock\_data
 		upvar #0 $vwait_var_name vwait_var
 		upvar #0 $data_name data
-		set vwait_var "Reading $size bytes from $sock"
 		set data ""
-		fileevent $sock readable \
-			[list LWDAQ_socket_read_partial $sock $size $data_name $vwait_var_name]
-		set cmd_id [after $LWDAQ_Info(tcp_timeout_ms) \
-			[list set $vwait_var_name \
-			"Timeout reading $size bytes from $sock"]]
-		while {[string length $data] < $size} {
-			LWDAQ_vwait $vwait_var_name
-			if {![string match "Reading*" $vwait_var]} {break}
-			after cancel $cmd_id
-			set cmd_id [after $LWDAQ_Info(tcp_timeout_ms) \
-				[list set $vwait_var_name \
-					"Timeout reading [expr $size - [string length $data]]\
- 					of $size bytes from $sock"]]
+		if {[string is integer $size]} {
+			if {$size <= 0} {return ""}
+			set vwait_var "Reading $size bytes from $sock"
+		} else {
+			set vwait_var "Reading line from $sock"
 		}
-		fileevent $sock readable {}
-		after cancel $cmd_id
-		set vwait_var_copy $vwait_var
+		set read_cmd [list LWDAQ_socket_read_partial $sock $size \
+			$data_name $vwait_var_name]
+		set timeout_cmd [linsert $read_cmd end 1]
+		after $LWDAQ_Info(tcp_timeout_ms) $timeout_cmd
+		fileevent $sock readable $read_cmd
+		set read_status [LWDAQ_vwait $vwait_var_name]
 		unset vwait_var
-		if {![string match "Reading*" $vwait_var_copy]} {
+		if {![string match "Read *" $read_status]} {
+			after cancel $timeout_cmd
 			LWDAQ_socket_close $sock
-			error "$vwait_var_copy"
+			error $read_status
 		}
-	}
-
-	# When we work with a non-blocking socket and we have a non-integer size,
-	# our approach is almost identical to our binary read, except we read one
-	# character at a time until we encounter a newline. We configure our
-	# partial-read routine for the single-character reading by passing a
-	# non-integer string for the size argument. This non-blocking line read is
-	# intended for text strings no more than one or two hundred characters long,
-	# so we are not concerned about the inefficiency of reading one character at
-	# a time, nor of repeatedly checking to see if our string contains a newline
-	# character.
-	if {!$LWDAQ_Info(blocking_sockets) && ![string is integer $size]} {
-		fconfigure $sock -buffering full -translation binary
-		set vwait_var_name [LWDAQ_vwait_var_name]
-		set data_name $sock\_data
-		upvar #0 $vwait_var_name vwait_var
-		upvar #0 $data_name data
-		set vwait_var "Reading line from $sock"
-		set data ""
-		fileevent $sock readable \
-			[list LWDAQ_socket_read_partial $sock $size $data_name $vwait_var_name]
-		set cmd_id [after $LWDAQ_Info(tcp_timeout_ms) \
-			[list set $vwait_var_name \
-			"Timeout reading line from $sock"]]
-		while {![regexp {\n} $data]} {
-			LWDAQ_vwait $vwait_var_name
-			if {![string match "Reading*" $vwait_var]} {break}
-			after cancel $cmd_id
-			set cmd_id [after $LWDAQ_Info(tcp_timeout_ms) \
-				[list set $vwait_var_name \
-					"Timeout reading line from $sock"]]
-		}
-		set data [string trim $data]
-		fileevent $sock readable {}
-		after cancel $cmd_id
-		set vwait_var_copy $vwait_var
-		unset vwait_var
-		if {![string match "Reading*" $vwait_var_copy]} {
-			LWDAQ_socket_close $sock
-			error "$vwait_var_copy"
-		}
+		if {![string is integer $size]} {set data [string trim $data]}
 	}
 
 	# We use blocking sockets only for diagnostic purposes. A blocking socket
 	# that encounters any sort of network interruption, such as unplugging the
-	# peer's ethernet cable, will freeze our application until the connection
-	# is restored. Here we read an integer number of binary bytes from a blocking
-	# socket.
+	# peer's ethernet cable, will freeze our application until the connection is
+	# restored or the operating system reports a socket error. Here we read an
+	# integer number of binary bytes from a blocking socket.
 	if {$LWDAQ_Info(blocking_sockets) && [string is integer $size]} {
 		fconfigure $sock -buffering full -translation binary
 		set data [read $sock $size]
