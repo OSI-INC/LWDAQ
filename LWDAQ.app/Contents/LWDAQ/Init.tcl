@@ -307,11 +307,39 @@ foreach s $LWDAQ_Info(settings_scripts) {
 }
 set LWDAQ_Info(loading_settings_scripts) 0
 
-# Run the configuration script, if it exists.
+# Define a list of obsolete names we have to give warnings about when they are
+# found in configuration files. We don't like to do this, but sometimes we mess
+# up and fail to maintain backward compatibility. We eventually eliminate names
+# from this list.
+set LWDAQ_Info(obsolete_names) {
+	Neuroplayer_info(play_control) Neuroplayer_info(play_state)
+	Neuroplayer_config(channel_select) Neuroplayer_config(channel_selector)
+}
+
+# If we have a configuration file, read it in, check it for obsolete names, and
+# execute it.
 if {$LWDAQ_Info(configuration_file) != ""} {
-	if {[catch {source $LWDAQ_Info(configuration_file)} error_message]} {
-		puts "ERROR: $error_message in configuration file\
-			\"$LWDAQ_Info(configuration_file)\"."
+	set cfn $LWDAQ_Info(configuration_file)
+	if {[catch {
+		set cf [open $cfn r]
+		try {
+			set conf [read $cf]
+		} finally {
+			close $cf
+		}
+
+		set problems [list]
+		foreach {obsolete new} $LWDAQ_Info(obsolete_names) {
+			if {[string first $obsolete $conf] >= 0} {
+				lappend problems "Replace \"$obsolete\" with \"$new\"."
+			}
+		}
+		if {[llength $problems]} {
+			error [join $problems "\n"]
+		}
+		source $cfn
+	} error_message]} {
+		puts "ERROR: In configuration file \"$cfn\"\n$error_message"
 		if {!$LWDAQ_Info(gui_enabled)} {exit}
 		incr num_errors
 	}
