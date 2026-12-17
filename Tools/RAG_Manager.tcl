@@ -2771,7 +2771,7 @@ proc RAG_Manager_get_answer {model prompt contents question api_key} {
 	if {[catch {close $ch} error_message]} {
 		RAG_Manager_print "ERROR: $error_message"
 	}
-	catch {file delete $jfn]}
+	catch {file delete $jfn}
 	
 	return $result
 }
