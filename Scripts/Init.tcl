@@ -22,7 +22,7 @@ set num_errors 0
 # Set version numbers in a few entries of the global LWDAQ_Info array
 set LWDAQ_Info(program_name) "LWDAQ"
 set LWDAQ_Info(program_version) "10.8"
-set LWDAQ_Info(program_patchlevel) "10.8.7"
+set LWDAQ_Info(program_patchlevel) "10.8.8"
 set LWDAQ_Info(tcl_version) [info patchlevel]
 set LWDAQ_Init(default_prompt) "LWDAQ$ "
 set LWDAQ_Info(prompt) $LWDAQ_Init(default_prompt)
@@ -32,66 +32,71 @@ package require platform
 set LWDAQ_Info(arch) [platform::identify]
 package forget platform
 
-# Determine operating system.
+# Determine operating system. We have three installed operating system:
+# MacOS x86_64, Windows x86_64, and Linux x86_64. We recognise Raspbian
+# an our Makefile provides complilation of our analysis libraries for
+# Raspbian. Support for other operating systems should not be difficult
+# but is not included in the distribution.
 if {[regexp -nocase "Darwin" $tcl_platform(os)]} {
 	set LWDAQ_Info(os) "MacOS"
 } elseif {[regexp -nocase "Windows" $tcl_platform(os)]} {
 	set LWDAQ_Info(os) "Windows"
 } elseif {[regexp -nocase "Linux" $tcl_platform(os)]} {
-	if {[string match *-arm $LWDAQ_Info(arch)]} {
-		set LWDAQ_Info(os) "Raspbian"
-	} else {
-		set LWDAQ_Info(os) "Linux"
+	switch -glob $tcl_platform(machine) {
+		x86_64 {set LWDAQ_Info(os) "Linux"}
+		arm* -
+		aarch64 {set LWDAQ_Info(os) "Raspbian"}
+		default {set LWDAQ_Info(os) "Unknown"}
 	}
 } else {
 	set LWDAQ_Info(os) "Unknown"
 }
 
-# Determine the contents directory name. On MacOS, Linux, and Windows we
-# have our bundled TclTk executable as a reference point. For Raspbian, we
-# assume we are calling wish or tclsh with this file as the initialization 
-# script, so we use argv0 to obtain the contents directory.
+# Locate the program directory relative to the bundled TclTk executable.
+# On Raspbian and other systems that use a local wish or tclsh, argv0 gives
+# us the location of Scripts/Init.tcl. The local build installs lwdaq.so
+# in the Other directory.
 set LWDAQ_Info(exec_dir) [file dirname [info nameofexecutable]]
 switch $LWDAQ_Info(os) {
 	"MacOS" {
-		set LWDAQ_Info(contents_dir) [file normalize \
-			[file join $LWDAQ_Info(exec_dir) ..]]
+		set LWDAQ_Info(program_dir) [file normalize \
+			[file join $LWDAQ_Info(exec_dir) .. .. ..]]
+		set LWDAQ_Info(lib_dir) $LWDAQ_Info(exec_dir)
 		set LWDAQ_Info(stdout_available) 1
 	}
 	"Linux" {
-		set LWDAQ_Info(contents_dir) [file normalize [file join \
+		set LWDAQ_Info(program_dir) [file normalize [file join \
 			$LWDAQ_Info(exec_dir) .. ..]]
-		set LWDAQ_Info(stdout_available) 1
-	}
-	"Raspbian" {
-		set LWDAQ_Info(contents_dir) [file normalize \
-			[file join [file dirname $argv0] ..]]
+		set LWDAQ_Info(lib_dir) [file normalize [file join \
+			$LWDAQ_Info(program_dir) Linux]]
 		set LWDAQ_Info(stdout_available) 1
 	}
 	"Windows" {
-		set LWDAQ_Info(contents_dir) [file normalize [file join \
+		set LWDAQ_Info(program_dir) [file normalize [file join \
 			$LWDAQ_Info(exec_dir) .. ..]]
+		set LWDAQ_Info(lib_dir) [file normalize [file join \
+			$LWDAQ_Info(program_dir) Windows]]
 		set LWDAQ_Info(stdout_available) 0
 	}
 	default {
-		set LWDAQ_Info(contents_dir) [file normalize \
+		set LWDAQ_Info(program_dir) [file normalize \
 			[file join [file dirname $argv0] ..]]
+		set LWDAQ_Info(lib_dir) [file normalize [file join \
+			$LWDAQ_Info(program_dir) Other]]
 		set LWDAQ_Info(stdout_available) 1
 	}
 }
 
 # Set the platform-dependent names for LWDAQ's directories.
-set LWDAQ_Info(program_dir) [file normalize [file join $LWDAQ_Info(contents_dir) .. ..]]
-set LWDAQ_Info(lib_dir) [file join $LWDAQ_Info(contents_dir) LWDAQ]
-set LWDAQ_Info(package_dir) [file join $LWDAQ_Info(lib_dir) Packages]
-set LWDAQ_Info(scripts_dir) [file join $LWDAQ_Info(contents_dir) LWDAQ]
+set LWDAQ_Info(scripts_dir) [file join $LWDAQ_Info(program_dir) Scripts]
+set LWDAQ_Info(package_dir) [file join $LWDAQ_Info(scripts_dir) Packages]
 set LWDAQ_Info(tools_dir) [file join $LWDAQ_Info(program_dir) Tools]
 set LWDAQ_Info(spawn_dir) [file join $LWDAQ_Info(tools_dir) Spawn]
 set LWDAQ_Info(sources_dir)  [file join $LWDAQ_Info(program_dir) Sources]
 set LWDAQ_Info(instruments_dir) [file join $LWDAQ_Info(scripts_dir) Instruments]
 set LWDAQ_Info(temporary_dir) [file join $LWDAQ_Info(scripts_dir) Temporary]
-set LWDAQ_Info(config_dir) [file join $LWDAQ_Info(contents_dir) LWDAQ/Configuration]
-set LWDAQ_Info(modes_dir) [file join $LWDAQ_Info(contents_dir) LWDAQ/Modes]
+set LWDAQ_Info(config_dir) [file join $LWDAQ_Info(scripts_dir) Configuration]
+set LWDAQ_Info(modes_dir) [file join $LWDAQ_Info(scripts_dir) Modes]
 set LWDAQ_Info(working_dir) $LWDAQ_Info(program_dir)
 
 # Set the user-defined flags to their default values.
@@ -246,7 +251,7 @@ if {[catch {
 	# library defines a bunch of TCL commands whose names start with "lwdaq_". We
 	# can do this only once for each execution of LWDAQ. When we call LWDAQ_init
 	# a second time, the interpreter ignores this load command. 
-	load [file join $LWDAQ_Info(lib_dir) lwdaq.so_$LWDAQ_Info(os)] lwdaq
+	load [file join $LWDAQ_Info(lib_dir) lwdaq.so] lwdaq
 
 	# Set up options for TCL commands defined in our analysis library. These 
 	# vary from one platform to the next.
@@ -426,6 +431,53 @@ if {$LWDAQ_Info(tk_console)} {
 	if {$LWDAQ_Info(terminal_connected)} {
 		LWDAQ_stdin_console_start
 	}
+}
+
+#
+# LWDAQ_pipe_execute reads Tcl commands from a pipe and writes their results
+# without a prompt to stdout. A command may span several lines. The LWDAQ
+# process will terminate upon EOF or an error. Errors are reported to stderr. We
+# input while executing it because an acquisition may itself process Tcl events.
+#
+proc LWDAQ_pipe_execute {} {
+	global LWDAQ_Info
+	if {[catch {
+		if {[gets stdin line] >= 0} {
+			append LWDAQ_Info(pipe_command) $line "\n"
+			if {[info complete $LWDAQ_Info(pipe_command)]} {
+				fileevent stdin readable ""
+				set result [uplevel #0 $LWDAQ_Info(pipe_command)]
+				set LWDAQ_Info(pipe_command) ""
+				if {$result != ""} {puts stdout $result}
+				flush stdout
+				fileevent stdin readable LWDAQ_pipe_execute
+			}
+		} elseif {[eof stdin]} {
+			if {$LWDAQ_Info(pipe_command) != ""} {
+				error "Incomplete Tcl command at end of pipe."
+			}
+			exit
+		}
+	} error_message]} {
+		puts stderr "ERROR: $error_message"
+		exit 1
+	}
+	return ""
+}
+
+# When we are running in the --pipe mode, and we have not specified a
+# configuration file to manage the LWDAQ process, and none of the LWDAQ startup
+# scripts have taken it upon themselves to install a readable callback for
+# stdin, then we install a pipe-reading callback right now, so that lwdaq will
+# consume and execute commands on stdin. Note that, if we pass a configuration
+# file into LWDAQ, the --pipe execution of commands from stdin will not be
+# provided.
+if {($LWDAQ_Info(run_mode) == "--pipe") \
+		&& ($LWDAQ_Info(configuration_file) == "") \
+		&& ([fileevent stdin readable] == "")} {
+	set LWDAQ_Info(pipe_command) ""
+	fconfigure stdin -blocking 0 -translation auto
+	fileevent stdin readable LWDAQ_pipe_execute
 }
 
 # If we run without graphics, LWDAQ will be inclined to terminate now that it

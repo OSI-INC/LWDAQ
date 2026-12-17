@@ -3,7 +3,7 @@
 REM
 REM Long-Wire Data Acquisition Software (LWDAQ)
 REM Copyright (C) 2009-2021 Kevan Hashemi, Brandeis University
-REM Copyright (C) 2022-2023 Kevan Hashemi, Open Source Instruments Inc.
+REM Copyright (C) 2022-2026 Kevan Hashemi, Open Source Instruments Inc.
 REM
 REM This program is free software; you can redistribute it and/or
 REM modify it under the terms of the GNU General Public License
@@ -119,6 +119,14 @@ if [%op:~0,2%] equ [--] (
 :optiondone
 
 REM ------------------------------------------
+REM Remove the configuration script name from 
+REM the list of arguments so we don't later pass 
+REM the script name as an argument to itself.
+REM ------------------------------------------
+
+if defined script shift
+
+REM ------------------------------------------
 REM Assemble the remaining options into a new 
 REM variable.
 REM ------------------------------------------
@@ -152,10 +160,10 @@ REM Choose the shell based upon the option.
 REM ------------------------------------------
 
 if [%gui_enabled%]==[0] (
-  set shell=%LWDAQ_DIR%LWDAQ.app\Contents\Windows\bin\tclsh86.exe
+  set shell=%LWDAQ_DIR%Windows\bin\tclsh86.exe
 )
 if [%gui_enabled%]==[1] (
-  set shell=%LWDAQ_DIR%LWDAQ.app\Contents\Windows\bin\wish86.exe
+  set shell=%LWDAQ_DIR%Windows\bin\wish86.exe
 )
 if not exist "%shell%" (
   echo ERROR: Cannot find shell "%shell%".  
@@ -184,7 +192,7 @@ REM ------------------------------------------
 REM Set the initializer script for the shell.
 REM ------------------------------------------
 
-set initializer=%LWDAQ_DIR%LWDAQ.app\Contents\LWDAQ\Init.tcl
+set initializer=%LWDAQ_DIR%Scripts\Init.tcl
 
 REM ------------------------------------------
 REM Run LWDAQ as a separate process or a process

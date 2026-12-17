@@ -51,7 +51,7 @@ echo "LWDAQ_DIR: $LWDAQ_DIR"
 cd ..
 MASTER_DIR=`pwd`
 echo "MASTER_DIR: $MASTER_DIR"
-LIB_DIR="$LWDAQ_DIR/LWDAQ.app/Contents/LWDAQ"
+LIB_DIR="$LWDAQ_DIR/Scripts"
 echo "LIB_DIR: $LIB_DIR"
 GIT_DIR="$LWDAQ_DIR/.git"
 echo "GIT_DIR: $GIT_DIR"
@@ -98,11 +98,10 @@ then
 	  --exclude='.git' \
 	  --exclude='.gitignore' \
 	  --exclude='Tools/Data/*' \
-	  --exclude='LWDAQ.app/Contents/LWDAQ/Configuration/*.tcl' \
-	  --exclude='LWDAQ.app/Contents/LWDAQ/Temporary/*.tcl' \
+	  --exclude='Scripts/Configuration/*.tcl' \
+	  --exclude='Scripts/Temporary/*.tcl' \
 	  "LWDAQ/" Distribution/LWDAQ_$VERSION
 	cd Distribution
-	codesign --force --sign - "LWDAQ_$VERSION/LWDAQ.app"
 	ditto -c -k --sequesterRsrc --keepParent LWDAQ_$VERSION ../$ARCHIVE
 	cd ..
 	rm -rf Distribution
@@ -116,8 +115,8 @@ else
 		-x "LWDAQ_$VERSION/.git" \
 		"LWDAQ_$VERSION/.gitignore" \
 		"LWDAQ_$VERSION/Tools/Data/*" \
-		"LWDAQ_$VERSION/LWDAQ.app/Contents/LWDAQ/Configuration/*.tcl" \
-		"LWDAQ_$VERSION/LWDAQ_app/Contents/LWDAQ/Temporary/*.tcl"
+		"LWDAQ_$VERSION/Scripts/Configuration/*.tcl" \
+		"LWDAQ_$VERSION/Scripts/Temporary/*.tcl"
 	mv LWDAQ_$VERSION LWDAQ
 fi
 
@@ -141,7 +140,7 @@ then
 		echo "Uploading Manual.html..."
 		cp $DOCS/Manual.html $RMTDOCS/Manual.html
 		echo "Generating new Commands.html"
-		GENERATOR_SCRIPT="$LWDAQ_DIR/LWDAQ.app/Contents/LWDAQ/Configuration/Gen.tcl"
+		GENERATOR_SCRIPT="$LWDAQ_DIR/Scripts/Configuration/Gen.tcl"
 		echo "LWDAQ_command_reference; exit" | cat > $GENERATOR_SCRIPT
 		$LWDAQ_DIR/lwdaq --no-gui
 		rm $GENERATOR_SCRIPT

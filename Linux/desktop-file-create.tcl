@@ -1,8 +1,8 @@
-# Run this script with "./lwdaq LWDAQ.app/Contents/Linux/desktop-file-create.tcl"
+# Run this script with "./lwdaq Linux/desktop-file-create.tcl"
 puts ""
 puts "Desktop File Generator"
 puts "----------------------"
-set dfn [file join $LWDAQ_Info(program_dir) LWDAQ.app Contents Linux lwdaq.desktop]
+set dfn [file join $LWDAQ_Info(program_dir) Linux lwdaq.desktop]
 set f [open $dfn r]
 set contents [read $f]
 close $f

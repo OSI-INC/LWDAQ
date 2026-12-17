@@ -83,7 +83,7 @@ proc LWDAQ_interface_init {} {
 		font configure TkFixedFont -size 10 -family Courier -weight bold
 		font configure TkMenuFont -size 12 -family Helvetica -weight normal
 		font configure TkCaptionFont -size 10 -family Helvetica -weight normal
-		wm iconbitmap . -default $LWDAQ_Info(contents_dir)/Windows/LWDAQ.ico
+		wm iconbitmap . -default $LWDAQ_Info(program_dir)/Windows/LWDAQ.ico
 		proc tkAboutDialog {} {LWDAQ_about}
 	}
 	
@@ -196,13 +196,13 @@ proc LWDAQ_about {} {
 	pack $f -side top
 	set p [image create photo]
 	label $f.lwdaq -image $p
-	$p read [file join $info(contents_dir) Resources LWDAQ.gif] -format GIF
+	$p read [file join $info(scripts_dir) LWDAQ.gif] -format GIF
 	pack $f.lwdaq -fill x -expand 1
 	label $f.declare -text "\
 		$info(program_name) $info(program_patchlevel),\
 		TclTk $info(tcl_version), $info(os) $info(arch)\n\n \
 		Copyright 2003-2021, Kevan Hashemi, Brandeis University\n \
-		Copyright 2006-2024, Kevan Hashemi, Open Source Instruments Inc.\n\n \
+		Copyright 2006-2026, Kevan Hashemi, Open Source Instruments Inc.\n\n \
 		Distributed under GNU Public License (GPL).\n \
 		This program is free and comes with absolutely no warranty." \
 		-pady 5

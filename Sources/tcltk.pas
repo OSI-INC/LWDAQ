@@ -68,7 +68,7 @@ type
 		dynamic linker will know where to find the libraries in the file system
 		with respect to the location of the dynamic library.
 
-		fpc lwdaq -olwdaq.so_MacOS -k-F../LWDAQ.app/Contents/Frameworks
+		fpc lwdaq -olwdaq.so -k-F../LWDAQ.app/Contents/Frameworks
 		
 		The above command forces the output to be lwdaq.dylib instead of
 		liblwdaq.dylib and points the linker to the framework. When we load the
@@ -105,7 +105,7 @@ type
 		library. The libraries must be named X.dll on disk, where X is the name
 		we give to FPC as the "external name" of the library.
 		
-		fpc lwdaq -olwdaq.so_Windows -Px86_64 -k-L../LWDAQ.app/Contents/Windows/bin
+		fpc lwdaq -olwdaq.so -Px86_64 -k-L../LWDAQ.app/Contents/Windows/bin
 		
 		We must add an underscrore to routine names we export because on
 		Windows, the Tcl load command will add the underscore to the name we
@@ -123,7 +123,7 @@ type
 		dynamic library. The linker trusts that the required routines will
 		available at run-time. At compile time all we need is:
 		
-		fpc lwdaq -olwdaq.so_Linux
+		fpc lwdaq -olwdaq.so
 		
 		In our case, all the TclTk routines declared in this unit as external
 		routines are indeed available at run-time, because the LWDAQ process has
@@ -142,7 +142,7 @@ type
 		path to the location of the Tcl and Tk libraries. In our "lwdaq" launch
 		script, we have these lines before running the Tcl interpreter.
 		
-		LD_LIBRARY_PATH="$LWDAQ_DIR/LWDAQ.app/Contents/Linux/lib"
+		LD_LIBRARY_PATH="$LWDAQ_DIR/Linux/lib"
 		export LD_LIBRARY_PATH
 		
 		Here, the LWDAQ_DIR variable contains an absolute path to the LWDAQ main

@@ -1,1 +1,0 @@
-..\..\..\..\LWDAQ.bat Turnkey.tcl
