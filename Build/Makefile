@@ -136,7 +136,10 @@ clean:
 	
 # Sign all MacOS libraries.
 sign:
+	codesign --force --sign - ../LWDAQ.app/Contents/Frameworks/Tcl.framework
+	codesign --force --sign - ../LWDAQ.app/Contents/Frameworks/Tk.framework
 	codesign --force --sign - ../LWDAQ.app/Contents/MacOS/tclsh
 	codesign --force --sign - ../LWDAQ.app/Contents/MacOS/lwdaq.so
+	codesign --force --sign - ../LWDAQ.app/Contents/MacOS/Wish
 	codesign --force --sign - ../LWDAQ.app
-	codesign --verify --strict ../LWDAQ.app
+	codesign --verify --deep --strict --verbose=2 ../LWDAQ.app

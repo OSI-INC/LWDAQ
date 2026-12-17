@@ -21,12 +21,6 @@ then
 	OS=Linux
 fi
 
-# Get rid of platform-specific meta-data files.
-if [ "$OS" == "MacOS" ] 
-then
-	find .. -name ".DS_Store" -print | xargs -n1 rm
-fi
-
 # We assume this archive script is in the LWDAQ/Build directory. We start
 # by obtaining a relative path to the Build directory, then we obtain a 
 # global path.
@@ -55,6 +49,12 @@ LIB_DIR="$LWDAQ_DIR/Scripts"
 echo "LIB_DIR: $LIB_DIR"
 GIT_DIR="$LWDAQ_DIR/.git"
 echo "GIT_DIR: $GIT_DIR"
+
+# Get rid of platform-specific meta-data files in the LWDAQ directory.
+if [ "$OS" == "MacOS" ]
+then
+	find "$LWDAQ_DIR" -type f -name ".DS_Store" -print -exec rm -f {} +
+fi
 
 # Check that the remote directory exists.
 if [ -d $RMT ] 
