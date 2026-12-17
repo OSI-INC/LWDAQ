@@ -28,16 +28,14 @@ FPC_FLAGS = -O3 -Cg
 LWDAQ_DIR = ../Other
 LWDAQ = lwdaq.so
 
-# On MacOS, we tell FPC compiler where it can find the TclTk libraries, so
-# that it can embed a path to these libraries in the compiled object. At
-# run-time, the dynamic linker will check to see if the libraries with the
-# specified path are loaded, and if so, link to them. If the libraries are not
-# loaded, the dynamic linker will load them from disk. The TclTk libraries are
-# in a Framework directory structure that FPC understands. We specify the
-# framework directory with the -Ff flag.
+# On MacOS, the universal LWDAQ library requires both Darwin targets in FPC
+# and universal TclTk frameworks. The framework path is relative to each
+# architecture's build directory. Keep the other targets on x86_64.
 ifeq ($(OS),MacOS)
-	TCL_FLAGS = -Ff../LWDAQ.app/Contents/Frameworks
-	FPC_FLAGS = -Px86_64 -O3 -WM10.15
+	TCL_FLAGS = -Ff../../LWDAQ.app/Contents/Frameworks
+	FPC_FLAGS_X86 = -Px86_64 -O3 -WM10.15
+	FPC_FLAGS_ARM = -Paarch64 -O3 -WM11.0
+	FPC_FLAGS = $(FPC_FLAGS_X86)
 	LWDAQ_DIR = ../LWDAQ.app/Contents/MacOS
 endif
 
@@ -93,30 +91,42 @@ p: p.pas $(OBJA)
 test: test.pas $(OBJA)
 	fpc $< -otest.exe $(FPC_FLAGS)
 
-# Compile the LWDAQ shared library. We don't list all the required objects in
-# the fpc command line because fpc will look for them as it compiles the dynamic
-# library. On MacOS when compiling our library with reference to our Tcl
-# framework, we find that the Tcl library self-reference is an absolute path to
-# the Tcl library in a /Library subdirectory, as if it had been installed in the
-# operating system, so our lwdaq library will try to find the Tcl library in the
-# /Library location, where it may not exist, and even if it does exist, we don't
-# want to use it. We change the path to the Tcl library used by our lwdaq
-# library using the install_name_tool command.
+# Compile each MacOS library in its own directory so that FPC keeps the units,
+# objects, and linker files separate even when building in parallel. FPC finds
+# the unit sources with -Fu and writes compiled units with -FU. Combine the
+# libraries and make the library identifier and any absolute TclTk framework
+# references relative to the bundled Wish or tclsh.
+ifeq ($(OS),MacOS)
+LWDAQ_SOURCES = $(SRC_DIR)/lwdaq.pas \
+	$(addprefix $(SRC_DIR)/,$(OBJA:.o=.pas) $(OBJB:.o=.pas))
+x86_64/$(LWDAQ): $(LWDAQ_SOURCES) Makefile
+	mkdir -p x86_64
+	cd x86_64 && fpc ../$< -o./$(LWDAQ) -Fu../$(SRC_DIR) -FU. \
+	  $(FPC_FLAGS_X86) $(TCL_FLAGS)
+arm64/$(LWDAQ): $(LWDAQ_SOURCES) Makefile
+	mkdir -p arm64
+	cd arm64 && fpc ../$< -o./$(LWDAQ) -Fu../$(SRC_DIR) -FU. \
+	  $(FPC_FLAGS_ARM) $(TCL_FLAGS)
+$(LWDAQ): x86_64/$(LWDAQ) arm64/$(LWDAQ)
+	lipo -create $^ -output $@
+	install_name_tool -id @executable_path/$@ \
+	  -change /Library/Frameworks/Tcl.framework/Versions/8.6/Tcl \
+	    @executable_path/../Frameworks/Tcl.framework/Versions/8.6/Tcl \
+	  -change /Library/Frameworks/Tk.framework/Versions/8.6/Tk \
+	    @executable_path/../Frameworks/Tk.framework/Versions/8.6/Tk \
+	  $@
+	cp -f $@ $(LWDAQ_DIR)/$@
+	
+# On all other platforms, compile and install a single library. In the case of a
+# platform other than Linux or Windows, we create the Other directory and put
+# the library in there.
+else
 $(LWDAQ): $(SRC_DIR)/lwdaq.pas $(OBJA) $(OBJB)
 	fpc $< -o./$@ $(FPC_FLAGS) $(TCL_FLAGS)
 ifeq ($(LWDAQ_DIR),../Other)
 	mkdir -p $(LWDAQ_DIR)
 endif
 	cp -f $@ $(LWDAQ_DIR)/$@
-ifeq ($(OS),MacOS)
-	install_name_tool -change \
-	  /Library/Frameworks/Tcl.framework/Versions/8.6/Tcl \
-	  @executable_path/../Frameworks/Tcl.framework/Versions/8.6/Tcl \
-	  $(LWDAQ_DIR)/$@
-	install_name_tool -change \
-	  /Library/Frameworks/Tk.framework/Versions/8.6/Tk \
-	  @executable_path/../Frameworks/Tk.framework/Versions/8.6/Tk \
-	  $(LWDAQ_DIR)/$@
 endif
 
 # Compile the analysis dynamic library as target "analysis".
@@ -130,11 +140,15 @@ analysis: $(SRC_DIR)/analysis.pas $(OBJA)
 # We have some phony targets we use to invoke maintenance operations.
 .PHONY: clean sign
 	
-# Clean up all intermediate and product files.
+# Leave the installed libraries in place for the distribution archive.
 clean: 
 	rm -f *.o *.ppu *.res *.so* *.a *.exe *.dylib *.dll
+ifeq ($(OS),MacOS)
+	rm -rf x86_64 arm64
+endif
 	
-# Sign all MacOS libraries.
+# Sign all MacOS libraries and report on the state of the signature afterwards.
+# This phony target works only on MacOS.
 sign:
 	codesign --force --sign - ../LWDAQ.app/Contents/Frameworks/Tcl.framework
 	codesign --force --sign - ../LWDAQ.app/Contents/Frameworks/Tk.framework

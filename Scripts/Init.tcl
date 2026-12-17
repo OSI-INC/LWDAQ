@@ -318,6 +318,7 @@ set LWDAQ_Info(loading_settings_scripts) 0
 # from this list.
 set LWDAQ_Info(obsolete_names) {
 	Neuroplayer_info(play_control) Neuroplayer_info(play_state)
+	Neuroplayer_config(enable_handler) Neuroplayer_info(enable_handler)
 	Neuroplayer_config(channel_select) Neuroplayer_config(channel_selector)
 }
 
