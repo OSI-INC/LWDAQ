@@ -14,7 +14,7 @@
 	<string>Wish</string>
 	
 	<key>NSHumanReadableCopyright</key>
-	<string>LWDAQ Software, Copyright © 2003-2025 Kevan Hashemi</string>
+	<string>LWDAQ Software, Copyright © 2003-2026 Kevan Hashemi</string>
 	
 	<key>CFBundleIconFile</key>
 	<string>LWDAQ.icns</string>
@@ -38,7 +38,7 @@
 	<string>10.8</string>
 	
 	<key>CFBundleVersion</key>
-	<string>10.8.3</string>
+	<string>10.8.7</string>
 	
 	<key>LSMinimumSystemVersion</key>
 	<string>10.15</string>

@@ -102,6 +102,7 @@ then
 	  --exclude='LWDAQ.app/Contents/LWDAQ/Temporary/*.tcl' \
 	  "LWDAQ/" Distribution/LWDAQ_$VERSION
 	cd Distribution
+	codesign --force --sign - "LWDAQ_$VERSION/LWDAQ.app"
 	ditto -c -k --sequesterRsrc --keepParent LWDAQ_$VERSION ../$ARCHIVE
 	cd ..
 	rm -rf Distribution

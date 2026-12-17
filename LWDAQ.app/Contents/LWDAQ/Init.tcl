@@ -370,6 +370,7 @@ proc LWDAQ_stdin_console_start {} {
 	global LWDAQ_Info
 	if {[catch {package require TTY}] \
 			|| ([auto_execok stty] == "") \
+			|| [catch {fconfigure stdin -mode}] \
 			|| ($LWDAQ_Info(prompt) == "")} {
 		fconfigure stdin -translation auto -buffering line
 		fileevent stdin readable LWDAQ_stdin_console_execute

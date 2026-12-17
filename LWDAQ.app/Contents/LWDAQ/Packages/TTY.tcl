@@ -34,7 +34,6 @@ set TTY(index) "0"
 set TTY(newcommand) ""
 set TTY(cursor) "0"
 set TTY(p) ""
-set TTY(saved) [eval exec [auto_execok stty] -g]
 
 #
 # TTY_start calls the global TTY array, and uses the stty command to reconfigure
@@ -46,6 +45,7 @@ set TTY(saved) [eval exec [auto_execok stty] -g]
 #
 proc TTY_start {} {
 	global TTY
+	set TTY(saved) [eval exec [auto_execok stty] -g]
 	eval exec [auto_execok stty] raw -echo 
 	fconfigure stdin -translation auto -buffering none
 	fileevent stdin readable TTY_execute
