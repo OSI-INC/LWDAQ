@@ -38,7 +38,7 @@ proc LWDAQ_interface_init {} {
 	set LWDAQ_server_line ""
 	set LWDAQ_server_commands [list]
 		
-	set LWDAQ_Info(default_to_stdout) 0
+	set LWDAQ_Info(default_to_stdout) [expr {$LWDAQ_Info(run_mode) == "--no-gui"}]
 	set LWDAQ_Info(error_color) red
 	set LWDAQ_Info(warning_color) blue
 	set LWDAQ_Info(suggestion_color) green
