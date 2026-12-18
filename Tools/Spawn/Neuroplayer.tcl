@@ -50,7 +50,7 @@ proc Neuroplayer_init {} {
 # library. We can look it up in the LWDAQ Command Reference to find out more
 # about what it does.
 #
-	LWDAQ_tool_init "Neuroplayer" "180"
+	LWDAQ_tool_init "Neuroplayer" "181"
 #
 # If a graphical tool window already exists, we abort our initialization.
 #
@@ -576,8 +576,9 @@ proc Neuroplayer_init {} {
 	set config(classifier_tmi) "1"
 	set info(enable_classifier) 0
 	set info(enable_handler) 0
-	set info(classifier_results) [list]
 	set info(handler_script) ""
+	set info(handler_file) ""
+	set info(classifier_results) [list]
 	set config(classifier_library) ""
 	set config(classifier_escope) "0"
 	set info(classifier_map_size) "450"
@@ -2644,8 +2645,8 @@ proc Neuroclassifier_button {command args} {
 		return ""
 	}
 	switch $command {
-		Handler - Enable {return ""}
-		Continue - Step - Back {Neuroclassifier_[string tolower $command]}
+		Enable {return ""}
+		Handler - Continue - Step - Back {Neuroclassifier_[string tolower $command]}
 		default {LWDAQ_post [list Neuroclassifier_[string tolower $command] {*}$args]}
 	}
 	return ""
@@ -2679,9 +2680,8 @@ proc Neuroclassifier_open {} {
 	upvar #0 Neuroplayer_info info
 	upvar #0 Neuroplayer_config config
 
-	# All this routine does is create a graphical user interface and update
-	# button colors in the Neuroplayer window, so if graphics are not available,
-	# return immediately.
+	# All this routine does is create a graphical user interface, so if graphics
+	# are not available, return immediately.
 	if {!$info(gui)} {return ""}
 
 	# Open the classifier window.
@@ -2715,11 +2715,7 @@ proc Neuroclassifier_open {} {
 	entry $f.ete -textvariable Neuroplayer_config(classifier_threshold) -width 4
 	pack $f.etl $f.ete -side left -expand yes
 
-	label $f.tmil -text "Index:" -fg $info(label_color)
-	entry $f.tmie -textvariable Neuroplayer_config(classifier_tmi) -width 2
-	pack $f.tmil $f.tmie -side left -expand yes
-
-	foreach a {Continue Stop Step Back Batch_Classification} {
+	foreach a {Continue Stop Step Back Batch_Classification Handler} {
 		set b [string tolower $a]
 		button $f.$b -text $a -command [list Neuroclassifier_button $a]
 		pack $f.$b -side left -expand yes
@@ -2738,10 +2734,9 @@ proc Neuroclassifier_open {} {
 		pack $f.$a\ml $f.$a\m -side left -expand yes
 	}
 
-	checkbutton $f.handler -text "Handler" \
-		-variable Neuroplayer_info(enable_handler) \
-		-command [list Neuroclassifier_button Handler Neuroplayer_info(enable_handler)]
-	pack $f.handler -side left -expand yes
+	label $f.tmil -text "Index:" -fg $info(label_color)
+	entry $f.tmie -textvariable Neuroplayer_config(classifier_tmi) -width 2
+	pack $f.tmil $f.tmie -side left -expand yes
 
 	foreach a {Add Purge Refresh Load Reload Save Reprocess Compare} {
 		set b [string tolower $a]
@@ -3349,7 +3344,8 @@ proc Neuroclassifier_metric_display {} {
 				Neuroclassifier_metric_enabled $m
 				checkbutton $f.$mlc \
 					-variable Neuroplayer_info(metric_enable_$mlc) \
-					-command [list Neuroclassifier_button Enable Neuroplayer_info(metric_enable_$mlc)] \
+					-command [list Neuroclassifier_button Enable \
+						Neuroplayer_info(metric_enable_$mlc)] \
 					-text $m
 				pack $f.$mlc -side left -expand yes
 			}
@@ -3719,7 +3715,7 @@ proc Neuroclassifier_processing {characteristics} {
 		# If we have defined an event handler script, we execute it now
 		# at the local scope, so that the script has access to the variables
 		# type, id, fn, pt, closest, event, and of course the info and config
-		# arrays of the Neuroplayer. We also provide support for a TCPIP
+		# arrays of the Neuroplayer. We also provide support for a TC/PIP
 		# socket whose name will be stored in sock. In the event of an error
 		# we close this socket, so that the handler script does not have to
 		# worry about sockets being left open.
@@ -3989,6 +3985,7 @@ proc Neuroclassifier_batch_classification {{state "Start"}} {
 	set w $info(classifier_window)\.nbc
 
 	if {$state == "Start"} {
+		if {!$info(gui)} {return ""}
 		if {[winfo exists $w]} {
 			raise $w
 			return ""
@@ -4022,7 +4019,7 @@ proc Neuroclassifier_batch_classification {{state "Start"}} {
 		pack $f.fl $f.scf $f.scd $f.lmatch $f.ematch -side left -expand yes
 
 		label $f.ofl -text "Output:" -fg $info(label_color)
-		set nbc(ofn) [file join $config(play_dir) "Events.txt"]
+		set nbc(ofNEun) [file join $config(play_dir) "Events.txt"]
 		button $f.sof -text "Specify File" -command {
 			set fn [LWDAQ_put_file_name [file tail $nbc(ofn)]]
 			if {$fn != ""} {set nbc(ofn) $fn}
@@ -4096,7 +4093,8 @@ proc Neuroclassifier_batch_classification {{state "Start"}} {
 			Neuroclassifier_metric_enabled $m
 			checkbutton $f.$mlc \
 				-variable Neuroplayer_info(metric_enable_$mlc) \
-				-command [list Neuroclassifier_button Enable Neuroplayer_info(metric_enable_$mlc)] \
+				-command [list Neuroclassifier_button Enable \
+					Neuroplayer_info(metric_enable_$mlc)] \
 				-text $m
 			pack $f.$mlc -side left -expand yes
 		}
@@ -4393,6 +4391,52 @@ proc Neuroclassifier_reload {} {
 	}
 	Neuroclassifier_load $config(classifier_library)
 	return ""
+}
+
+#
+# Neuroclassifier_handler loads and enables event handler scripts. 
+#
+proc Neuroclassifier_handler {} {
+	upvar #0 Neuroplayer_config config
+	upvar #0 Neuroplayer_info info
+
+	# All this routine does is create a graphical user interface with a checkbox
+	# to enable and disable the handler and controls to read a handler script.
+	# If we have no graphics, abort.
+	if {!$info(gui)} {return ""}
+
+	# Open the event handler window.
+	set w $info(classifier_window)\.handler
+	if {[winfo exists $w]} {
+		raise $w
+		return $w
+	}
+	toplevel $w
+	wm title $w "Event Handler for Neuroplayer $info(version)"
+	
+	# Draw controls.
+	frame $w.controls
+	pack $w.controls -side top -fill x
+	set f $w.controls
+	checkbutton $f.handler -text "Enable Handler" \
+		-variable Neuroplayer_info(enable_handler) \
+		-command [list Neuroclassifier_button Enable \
+			Neuroplayer_info(enable_handler)]
+	button $f.hfp -text "Pick" -command ""
+	button $f.hfed -text "Edit" -command ""
+	button $f.hld -text "Load" -command ""
+	pack $f.handler $f.hfp $f.hfed $f.hld -side left -expand 1
+
+	# Draw file name entry box.
+	frame $w.fn
+	pack $w.fn -side top -fill x
+	set f $w.fn
+	label $f.hfl -text "Handler File:" 
+	entry $f.hfe -textvariable Neuroplayer_config(handler_file) -width 60
+	pack $f.hfl $f.hfe -side left -expand 1
+	
+	# Return window name.
+	return $w
 }
 
 #
@@ -8332,7 +8376,6 @@ proc Neuroplayer_play {{command ""}} {
 	# script, provided it is enabled, and after that we export the signal, if
 	# the exporter is running.
 	set info(play_time_copy) $config(play_time)
-	set info(handler_script) ""
 	set info(classifier_results) [list]
 	foreach info(channel_code) $selected_channels {
 		set info(channel_num) [lindex [split $info(channel_code) :] 0]
