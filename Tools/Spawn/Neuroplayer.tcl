@@ -561,6 +561,10 @@ proc Neuroplayer_init {} {
 # The Event Classifier default settings.
 #
 	set info(classifier_window) $info(window)\.classifier
+	set info(handler_window) $info(classifier_window).handler
+	set info(handler_container) $info(handler_window).hc
+	set info(handler_frame) $info(handler_container).hf
+	set info(handler_text) "stdout"
 	set info(classifier_events) [list]
 	set info(classifier_enable_list) [list]
 	set info(classifier_continue) "0"
@@ -579,7 +583,6 @@ proc Neuroplayer_init {} {
 	set info(enable_handler) "0"
 	set info(handler_script) ""
 	set config(handler_file) "~/Desktop/Handler.tcl"
-	set info(handler_text) "stdout"
 	set info(classifier_results) [list]
 	set config(classifier_library_file) ""
 	set config(classifier_escope) "0"
@@ -4551,8 +4554,9 @@ proc Neuroclassifier_handler {{action "Create"}} {
 	upvar #0 Neuroplayer_config config
 	upvar #0 Neuroplayer_info info
 
-	set hw $info(classifier_window)\.handler
-	set hf $hw.handler
+	set hw $info(handler_window)
+	set hc $info(handler_container)
+	set hf $info(handler_frame)
 	
 	if {$action == "Create"} {
 		# Without graphics, we do nothing. By default, the handler's text
@@ -4572,11 +4576,6 @@ proc Neuroclassifier_handler {{action "Create"}} {
 		pack $hw.controls -side top -fill x
 		set f $hw.controls
 		
-		# Draw enable checkbutton.
-		checkbutton $f.enable -text "Enable" \
-			-variable Neuroplayer_info(enable_handler)
-		pack $f.enable -side left -expand 1
-		
 		# Draw file and delete buttons.
 		foreach a {Pick Edit Load Unload} {
 			set b [string tolower $a]
@@ -4585,6 +4584,11 @@ proc Neuroclassifier_handler {{action "Create"}} {
 			pack $f.$b -side left -expand 1
 		}
 	
+		# Draw enable checkbutton.
+		checkbutton $f.enable -text "Enable" \
+			-variable Neuroplayer_info(enable_handler)
+		pack $f.enable -side left -expand 1
+		
 		# Draw file name entry box.
 		frame $hw.fn
 		pack $hw.fn -side top -fill x
@@ -4593,16 +4597,17 @@ proc Neuroclassifier_handler {{action "Create"}} {
 		entry $f.hfe -textvariable Neuroplayer_config(handler_file) -width 60
 		pack $f.hfl $f.hfe -side left -expand 1
 		
+		# Create the container frame that will later contain the 
+		# frame that holds the handler widgets.
+		frame $hc -highlightthickness 3 -highlightbackground gray25 \
+			-padx 4 -pady 4
+		pack $hc -side top -fill x
+		
 		# Create a text widget and assign it to the handler text output.
 		set info(handler_text) [LWDAQ_text_widget $hw 70 10 1 0]
 		bind $info(handler_text) <Destroy> {
 			set Neuroplayer_info(handler_text) $Neuroplayer_info(text)
 		}
-		
-		# Create the frame that will contain the handler graphical user
-		# interface.
-		frame $hf
-		pack $hf -side top -fill x
 		
 		# Return the window name.
 		return $hw
@@ -4619,7 +4624,7 @@ proc Neuroclassifier_handler {{action "Create"}} {
 	}
 
 	if {$action == "Edit"} {
-		set ew [LWDAQ_edit_script Open $config(handler_file)]
+		LWDAQ_edit_script Open $config(handler_file)
 		return ""
 	}
 	
@@ -4631,6 +4636,10 @@ proc Neuroclassifier_handler {{action "Create"}} {
 		} finally {
 			set info(handler_script) ""
 			set info(enable_handler) 0
+			if {[winfo exists $hf]} {
+				destroy $hf
+				$hc configure -width 1 -height 1
+			}
 		}
 		return ""
 	}
@@ -4644,8 +4653,13 @@ proc Neuroclassifier_handler {{action "Create"}} {
 				close $f
 			}
 			Neuroclassifier_handler "Unload"
+			if {[winfo exists $hc]} {
+				frame $hf
+				pack $hf -side top -fill x
+			}
 			eval $script
 			set info(handler_script) $script
+			LWDAQ_print $info(handler_text) "New handler loaded, but currently disabled."
 		} on error {error_message} {
 			LWDAQ_print $info(handler_text) "ERROR: $error_message"
 		}
