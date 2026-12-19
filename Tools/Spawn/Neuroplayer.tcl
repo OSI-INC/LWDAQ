@@ -561,7 +561,7 @@ proc Neuroplayer_init {} {
 # The Event Classifier default settings.
 #
 	set info(classifier_window) $info(window)\.classifier
-	set info(handler_window) $info(classifier_window).handler
+	set info(handler_window) $info(classifier_window).hdlr
 	set info(handler_container) $info(handler_window).hc
 	set info(handler_frame) $info(handler_container).hf
 	set info(handler_text) "stdout"
@@ -588,6 +588,14 @@ proc Neuroplayer_init {} {
 	set config(classifier_escope) "0"
 	set info(classifier_map_size) "450"
 	set info(classifier_point_size) "10"
+#
+# The following configuration variable is here for compatibility with older
+# processing scripts that defined their handlers themselves. Its presence stops
+# a reference to this variable raising an error. Setting its value to one,
+# opening the Classifier window, opening the Event Handler, and checking Enable,
+# then closing the Event Handler window will enable the handler.
+#
+	set config(enable_handler) "0"
 #
 # The Event Classifier colors. We have j for jump button, c for change button, d
 # for disable button and disabled event background, se for selected or exact
