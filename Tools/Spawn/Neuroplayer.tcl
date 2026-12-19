@@ -3601,7 +3601,6 @@ proc Neuroclassifier_classify {metrics lib setup} {
 proc Neuroclassifier_processing {characteristics} {
 	upvar #0 Neuroplayer_config config
 	upvar #0 Neuroplayer_info info
-	global nbc
 
 	# Determine if we are reprocessing and clear our classification list.
 	if {$info(classifier_state) == "Reprocess"} {
@@ -4088,7 +4087,6 @@ proc Neuroclassifier_continue {} {
 proc Neuroclassifier_batch {{state "Create"}} {
 	upvar #0 Neuroplayer_info info
 	upvar #0 Neuroplayer_config config
-	global nbc
 
 	if {$info(classifier_state) != "Idle"} {return ""}
 	set w $info(classifier_window)\.nbc
@@ -4099,18 +4097,19 @@ proc Neuroclassifier_batch {{state "Create"}} {
 			return ""
 		}
 		
-		catch {unset nbc}
-		set nbc(dmp) "*.txt"
-		set nbc(exclusive) 0
-		set nbc(all_types) "$config(classifier_types) Unknown black"
-		foreach {type color} $nbc(all_types) {
-			set nbc($type) 0
+		# Reset only the Batch Classifier entries, including the old event types.
+		array unset info npc_*
+		set info(npc_dmp) "*.txt"
+		set info(npc_exclusive) 0
+		set info(npc_all_types) "$config(classifier_types) Unknown black"
+		foreach {type color} $info(npc_all_types) {
+			set info(npc_$type) 0
 		}
-		set nbc(processing_channels) "1 2 3 4"
-		set nbc(show_loss) 0
+		set info(npc_processing_channels) "1 2 3 4"
+		set info(npc_show_loss) 0
 
 		if {!$info(gui)} {
-			set nbc(t) $info(text)
+			set info(npc_t) $info(text)
 			return ""
 		}
 		
@@ -4124,27 +4123,30 @@ proc Neuroclassifier_batch {{state "Create"}} {
 		button $f.scf -text "Pick Files" -command {
 			set fn [LWDAQ_get_file_name 1]
 			if {$fn != ""} {
-				set nbc(fnl) $fn
-				LWDAQ_print $nbc(t) "Picked [llength $nbc(fnl)] input files."
+				set Neuroplayer_info(npc_fnl) $fn
+				LWDAQ_print $Neuroplayer_info(npc_t) \
+					"Picked [llength $Neuroplayer_info(npc_fnl)] input files."
 			}
 		}
 		button $f.scd -text "Apply Pattern to Directory" -command {
 			set dn [LWDAQ_get_dir_name]
 			if {$dn != ""} {
-				set nbc(fnl) [LWDAQ_find_files $dn $nbc(dmp)]
-				LWDAQ_print $nbc(t) "Found [llength $nbc(fnl)] input files\
-					matching \"$nbc(dmp)\" in \"[file tail $dn]\"."
+				set Neuroplayer_info(npc_fnl) \
+					[LWDAQ_find_files $dn $Neuroplayer_info(npc_dmp)]
+				LWDAQ_print $Neuroplayer_info(npc_t) \
+					"Found [llength $Neuroplayer_info(npc_fnl)] input files\
+					matching \"$Neuroplayer_info(npc_dmp)\" in \"[file tail $dn]\"."
 			}
 		}
 		label $f.lmatch -text "Pattern:"
-		entry $f.ematch -textvariable nbc(dmp)
+		entry $f.ematch -textvariable Neuroplayer_info(npc_dmp)
 		pack $f.fl $f.scf $f.scd $f.lmatch $f.ematch -side left -expand yes
 
 		label $f.ofl -text "Output:" -fg $info(label_color)
-		set nbc(ofn) [file join $config(play_dir) "Events.txt"]
+		set info(npc_ofn) [file join $config(play_dir) "Events.txt"]
 		button $f.sof -text "Specify File" -command {
-			set fn [LWDAQ_put_file_name [file tail $nbc(ofn)]]
-			if {$fn != ""} {set nbc(ofn) $fn}
+			set fn [LWDAQ_put_file_name [file tail $Neuroplayer_info(npc_ofn)]]
+			if {$fn != ""} {set Neuroplayer_info(npc_ofn) $fn}
 		}
 		pack $f.ofl $f.sof -side left -expand yes
 		label $f.tl -text "Threshold:" -fg $info(label_color)
@@ -4164,18 +4166,19 @@ proc Neuroclassifier_batch {{state "Create"}} {
 		}
 		button $f.stop -text "Stop" -command {Neuroplayer_command "Stop"}
 		button $f.allt -text "All Types" -command {
-			foreach {type color} $nbc(all_types) {
-				set nbc($type) 1
+			foreach {type color} $Neuroplayer_info(npc_all_types) {
+				set Neuroplayer_info(npc_$type) 1
 			}
 		}
 		button $f.not -text "No Types" -command {
-			foreach {type color} $nbc(all_types) {
-				set nbc($type) 0
+			foreach {type color} $Neuroplayer_info(npc_all_types) {
+				set Neuroplayer_info(npc_$type) 0
 			}
 		}
 		pack $f.cl $f.go $f.stop $f.allt $f.not -side left -expand yes
 		label $f.ssl -text "Channel Numbers:"
-		entry $f.sse -textvariable nbc(processing_channels) -width 35
+		entry $f.sse -textvariable Neuroplayer_info(npc_processing_channels) \
+			-width 35
 		pack $f.ssl $f.sse -side left
 		label $f.ll -text "Limit:" -fg $info(label_color)
 		entry $f.le -textvariable Neuroplayer_config(classifier_match_limit) \
@@ -4186,20 +4189,20 @@ proc Neuroclassifier_batch {{state "Create"}} {
 		pack $f -side top -fill x
 		label $f.tl -text "Types:" -fg $info(label_color)
 		pack $f.tl -side left
-		foreach {type color} $nbc(all_types) {
+		foreach {type color} $info(npc_all_types) {
 			set b [string tolower $type]
-			checkbutton $f.$b -variable nbc($type) -text $type
+			checkbutton $f.$b -variable Neuroplayer_info(npc_$type) -text $type
 			pack $f.$b -side left
 		}
-		checkbutton $f.exclusive -variable nbc(exclusive) \
+		checkbutton $f.exclusive -variable Neuroplayer_info(npc_exclusive) \
 			-text "Exclusive" -fg $info(label_color)
 		pack $f.exclusive -side right
-		checkbutton $f.sl -variable nbc(show_loss) \
+		checkbutton $f.sl -variable Neuroplayer_info(npc_show_loss) \
 			-text "Loss" -fg $info(label_color)
 		pack $f.sl -side right
 
-		set nbc(t) [LWDAQ_text_widget $w 110 20 1 1]
-		LWDAQ_enable_text_undo $nbc(t)
+		set info(npc_t) [LWDAQ_text_widget $w 110 20 1 1]
+		LWDAQ_enable_text_undo $info(npc_t)
 
 		set f [frame $w.metrics]
 		pack $f -side top -fill x
@@ -4216,20 +4219,20 @@ proc Neuroclassifier_batch {{state "Create"}} {
 	}
 
 	if {$state == "Classify"} {		
-		if {(![info exists nbc(fnl)]) || ([llength $nbc(fnl)] == 0)} {
-			LWDAQ_print $nbc(t) "ERROR: Select input files."
+		if {(![info exists info(npc_fnl)]) || ([llength $info(npc_fnl)] == 0)} {
+			LWDAQ_print $info(npc_t) "ERROR: Select input files."
 			return ""
 		}
-		if {![info exists nbc(ofn)]} {
-			LWDAQ_print $nbc(t) "ERROR: Specify output files."
+		if {![info exists info(npc_ofn)]} {
+			LWDAQ_print $info(npc_t) "ERROR: Specify output files."
 			return ""
 		}
 		set entire_lib [Neuroclassifier_enabled_events]
 		set lib [list]
 		set selected_types ""
-		if {$nbc(exclusive)} {
-			foreach {type color} $nbc(all_types) {
-				if {$nbc($type)} {
+		if {$info(npc_exclusive)} {
+			foreach {type color} $info(npc_all_types) {
+				if {$info(npc_$type)} {
 					append selected_types "$type "
 				}
 			}
@@ -4248,7 +4251,7 @@ proc Neuroclassifier_batch {{state "Create"}} {
 			}
 		}
 		if {[llength $lib] < 1} {
-			LWDAQ_print $nbc(t) "ERROR: No library events exist or are selected."
+			LWDAQ_print $info(npc_t) "ERROR: No library events exist or are selected."
 			return ""
 		}
 
@@ -4257,12 +4260,12 @@ proc Neuroclassifier_batch {{state "Create"}} {
 		set threshold $config(classifier_threshold)
 		if {![string is integer -strict $tmi] || ($tmi == 0) \
 			|| (abs($tmi) > [llength $config(classifier_metrics)])} {
-			LWDAQ_print $nbc(t) "ERROR: Invalid threshold metric index \"$tmi\"."
+			LWDAQ_print $info(npc_t) "ERROR: Invalid threshold metric index \"$tmi\"."
 			return ""
 		}
 		set etmi [expr $info(cbo)+abs($tmi)]
 
-		set nbc(setup) 1
+		set info(npc_setup) 1
 
 		set metrics_start [expr $info(cbo)+1]
 		set metrics_end [expr $info(cbo)+[llength $config(classifier_metrics)]]
@@ -4272,16 +4275,17 @@ proc Neuroclassifier_batch {{state "Create"}} {
 		set total_loss_count 0
 
 		try {
-			set of [open $nbc(ofn) w]
+			set of [open $info(npc_ofn) w]
 		} on error {error_message} {
-			LWDAQ_print $nbc(t) "ERROR: Cannot write \"$nbc(ofn)\", $error_message."
+			LWDAQ_print $info(npc_t) \
+				"ERROR: Cannot write \"$info(npc_ofn)\", $error_message."
 			return ""
 		}
-		LWDAQ_print $nbc(t) "Opened \"$nbc(ofn)\" for output."
+		LWDAQ_print $info(npc_t) "Opened \"$info(npc_ofn)\" for output."
 
 		# We have all elements in place, including the output file ready
 		# to write, so set the classifier state.
-		LWDAQ_print $nbc(t) "Start Classification" $info(title_color)
+		LWDAQ_print $info(npc_t) "Start Classification" $info(title_color)
 		set info(classifier_state) "Batch"
 		Neuroclassifier_notice
 		
@@ -4292,11 +4296,11 @@ proc Neuroclassifier_batch {{state "Create"}} {
 			
 			# Go through the characteristics files, performing classification on
 			# all selected channels that are present.
-			foreach fn [lsort -dictionary $nbc(fnl)] {
+			foreach fn [lsort -dictionary $info(npc_fnl)] {
 
 				# Print the file name and open the file. If we encounter an error
 				# opening the file, we exit.	
-				LWDAQ_print -nonewline $nbc(t) "[file tail $fn] "
+				LWDAQ_print -nonewline $info(npc_t) "[file tail $fn] "
 				set f [open $fn r]
 				try {
 					set characteristics [string trim [read $f]]
@@ -4312,11 +4316,12 @@ proc Neuroclassifier_batch {{state "Create"}} {
 				# construct the new event file name by replacing the old event
 				# file's timestamp with the new characteristics file timestamp.
 				# We close the old event file and open a new one.
-				if {[regexp {M[0-9]{10}_(.*?)\.txt} $nbc(ofn) match efs]} {
+				if {[regexp {M[0-9]{10}_(.*?)\.txt} $info(npc_ofn) match efs]} {
 					if {[regexp {M([0-9]{10})_.*?\.txt} $fn match ts]} {
-						set nbc(ofn) [file join [file dirname $nbc(ofn)] M$ts\_$efs\.txt]
+						set info(npc_ofn) [file join [file dirname $info(npc_ofn)] \
+							M$ts\_$efs\.txt]
 						close $of
-						set of [open $nbc(ofn) w]
+						set of [open $info(npc_ofn) w]
 					}
 				}
 	
@@ -4324,17 +4329,17 @@ proc Neuroclassifier_batch {{state "Create"}} {
 				# signal in this file, so we define variables for these counts. We
 				# will count intervals and loss intervals individually also.
 				for {set id $info(min_id)} {$id <= $info(max_id)} {incr id} {
-					if 	{[lsearch $nbc(processing_channels) $id] >= 0} {
-						set nbc(en_$id) 1
+					if {[lsearch $info(npc_processing_channels) $id] >= 0} {
+						set info(npc_en_$id) 1
 						set loss_count_$id 0
 						set count_$id 0
-						foreach {type color} $nbc(all_types) {
-							if {[info exists nbc($type)] && $nbc($type)} {
+						foreach {type color} $info(npc_all_types) {
+							if {[info exists info(npc_$type)] && $info(npc_$type)} {
 								set match_count_$id\_$type 0
 							}
 						}
 					} else {
-						set nbc(en_$id) 0
+						set info(npc_en_$id) 0
 					}
 				}
 	
@@ -4355,7 +4360,7 @@ proc Neuroclassifier_batch {{state "Create"}} {
 							error "Invalid characteristics in \"[file tail $fn]\"."
 						}
 						incr count_$id
-						if {$nbc(en_$id)} {
+						if {$info(npc_en_$id)} {
 							incr total_interval_count
 							set tmv [lindex $c $etmi]
 							if {[lindex $c $metrics_start] == 0.0} {
@@ -4368,8 +4373,8 @@ proc Neuroclassifier_batch {{state "Create"}} {
 								set metrics [lrange $c $metrics_start $metrics_end]
 								set closest [Neuroclassifier_classify \
 									$metrics \
-									$lib $nbc(setup)]
-								set nbc(setup) 0
+									$lib $info(npc_setup)]
+								set info(npc_setup) 0
 								if {$info(classifier_match) <= \
 										$config(classifier_match_limit)} {
 									set type [lindex $closest [expr $info(sii)+$info(cto)]]
@@ -4378,7 +4383,7 @@ proc Neuroclassifier_batch {{state "Create"}} {
 								}
 								set event "$archive $play_time $id $type\
 									$baseline_pwr $metrics"
-								if {[info exists nbc($type)] && $nbc($type)} {
+								if {[info exists info(npc_$type)] && $info(npc_$type)} {
 									puts $of $event
 									incr match_count
 									incr match_count_$id\_$type
@@ -4392,8 +4397,8 @@ proc Neuroclassifier_batch {{state "Create"}} {
 						close $of
 						set info(classifier_state) "Idle"
 						Neuroclassifier_notice
-						LWDAQ_print $nbc(t) ""
-						LWDAQ_print $nbc(t) "Classification aborded by stop command."
+						LWDAQ_print $info(npc_t) ""
+						LWDAQ_print $info(npc_t) "Classification aborded by stop command."
 						return ""
 					}
 				}
@@ -4401,26 +4406,27 @@ proc Neuroclassifier_batch {{state "Create"}} {
 				# We complete the single line we began with the file name above, and record
 				# the event counts for each selected channel and selected event type.
 				for {set id $info(min_id)} {$id <= $info(max_id)} {incr id} {
-					if {$nbc(en_$id)} {
-						LWDAQ_print -nonewline $nbc(t) "$id " $info(title_color)
-						foreach {type color} $nbc(all_types) {
-							if {[info exists nbc($type)] && $nbc($type)} {
-								LWDAQ_print -nonewline $nbc(t) "[set match_count_$id\_$type] "
+					if {$info(npc_en_$id)} {
+						LWDAQ_print -nonewline $info(npc_t) "$id " $info(title_color)
+						foreach {type color} $info(npc_all_types) {
+							if {[info exists info(npc_$type)] && $info(npc_$type)} {
+								LWDAQ_print -nonewline $info(npc_t) \
+									"[set match_count_$id\_$type] "
 							}
 						}
-						if {$nbc(show_loss)} {
-							LWDAQ_print -nonewline $nbc(t) \
+						if {$info(npc_show_loss)} {
+							LWDAQ_print -nonewline $info(npc_t) \
 								"[set loss_count_$id] [set count_$id] " $info(label_color)
 						}
 					}
 				}
 				
 				# End the output line for this input file.
-				LWDAQ_print $nbc(t) ""
+				LWDAQ_print $info(npc_t) ""
 			}
 		} on error {error_message} {
-			LWDAQ_print $nbc(t) ""
-			LWDAQ_print $nbc(t) "ERROR: $error_message"
+			LWDAQ_print $info(npc_t) ""
+			LWDAQ_print $info(npc_t) "ERROR: $error_message"
 			catch {close $of}
 			set info(classifier_state) "Idle"
 			Neuroclassifier_notice
@@ -4430,11 +4436,11 @@ proc Neuroclassifier_batch {{state "Create"}} {
 		# We are done with all the input files, so close the output file,
 		# report, and return the Classifier to Idle.
 		catch {close $of}
-		LWDAQ_print $nbc(t) "Total of $total_interval_count intervals,\
+		LWDAQ_print $info(npc_t) "Total of $total_interval_count intervals,\
 			$total_loss_count with signal loss,\
 			$event_count passed the threshold test,\
 			$match_count matched types."
-		LWDAQ_print $nbc(t) "Done." $info(title_color)
+		LWDAQ_print $info(npc_t) "Done." $info(title_color)
 		set info(classifier_state) "Idle"
 		Neuroclassifier_notice
 	}
@@ -4617,6 +4623,7 @@ proc Neuroclassifier_handler {{action "Create"}} {
 		set fn [LWDAQ_get_file_name]
 		if {$fn != ""} {
 			set config(handler_file) $fn
+			LWDAQ_print $info(handler_text) "Picked \"$config(handler_file)\"."
 			return $fn
 		} else {
 			return ""
@@ -4625,6 +4632,7 @@ proc Neuroclassifier_handler {{action "Create"}} {
 
 	if {$action == "Edit"} {
 		LWDAQ_edit_script Open $config(handler_file)
+		LWDAQ_print $info(handler_text) "Opened editor for \"$config(handler_file)\"."
 		return ""
 	}
 	
@@ -4659,7 +4667,7 @@ proc Neuroclassifier_handler {{action "Create"}} {
 			}
 			eval $script
 			set info(handler_script) $script
-			LWDAQ_print $info(handler_text) "New handler loaded, but currently disabled."
+			LWDAQ_print $info(handler_text) "Loaded \"$config(handler_file)\"."
 		} on error {error_message} {
 			LWDAQ_print $info(handler_text) "ERROR: $error_message"
 		}
