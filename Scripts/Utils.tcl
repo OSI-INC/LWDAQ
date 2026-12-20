@@ -688,10 +688,9 @@ proc LWDAQ_queue_step {} {
 		set LWDAQ_Info(current_event) "Idle"
 	}
 	
-	# Run this routine again in queue_ms, or stop and set the current event
-	# to the reserved word Stop.
+	# Schedule the next step and return to the Tcl event loop, or stop and
+	# set the current event to the reserved word Stop.
 	if {$LWDAQ_Info(queue_run)} {
-		update
 		after $LWDAQ_Info(queue_ms) LWDAQ_queue_step
 	} {
 		set LWDAQ_Info(current_event) "Stop"

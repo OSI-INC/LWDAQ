@@ -411,7 +411,7 @@ proc Neuroplayer_init {} {
 #
 	set config(slow_play) "0"
 	set config(slow_play_ms) "1000"
-	set config(fast_play_ms) "5"
+	set config(fast_play_ms) $LWDAQ_Info(queue_ms)
 #
 # By default, the player moves from one file to the next automatically, or
 # waits for data to be added to a file if there is no other later file. But
@@ -1716,11 +1716,11 @@ proc Neuroplayer_notice {activity} {
 
 	if {![winfo exists $info(window)]} {return ""}
 	switch $activity {
-		Idle  {set color white}
-		Play  {set color $info(play_color)}
-		Busy  {set color $info(busy_color)}
-		Wait  {set color $info(wait_color)}
-		Video {set color $info(video_color)}
+		"Idle"  {set color white}
+		"Play"  {set color $info(play_color)}
+		"Busy"  {set color $info(busy_color)}
+		"Wait"  {set color $info(wait_color)}
+		"Video" {set color $info(video_color)}
 		default {error "Unknown Neuroplayer activity \"$activity\"."}
 	}
 	set info(play_activity) $activity
@@ -7862,14 +7862,14 @@ proc Neuroplayer_play {{command ""}} {
 		return ""
 	}
 	if {$info(play_state) == "Stop"} {
-		Neuroplayer_notice Idle
+		Neuroplayer_notice "Idle"
 		set info(play_state) "Idle"
 		return ""
 	}
 	if {$config(video_enable) && ($config(play_interval) < $info(video_min_interval))} {
 		Neuroplayer_print "ERROR: Playback interval must be a multiple\
 			of $info(video_min_interval) when video is enabled."
-		Neuroplayer_notice Idle
+		Neuroplayer_notice "Idle"
 		set info(play_state) "Idle"
 		return ""
 	}
@@ -7885,9 +7885,9 @@ proc Neuroplayer_play {{command ""}} {
 	# for the next interval or switch to another archive.
 	if {($info(play_activity) != "Wait") || ($info(play_state) ni {Play Step})} {
 		if {$info(play_state) == "Play"} {
-			Neuroplayer_notice Play
+			Neuroplayer_notice "Play"
 		} else {
-			Neuroplayer_notice Busy
+			Neuroplayer_notice "Busy"
 		}
 	}
 
@@ -7936,7 +7936,7 @@ proc Neuroplayer_play {{command ""}} {
 		set play_list [LWDAQ_sort_files $play_list]
 		if {[llength $play_list] < 1} {
 			Neuroplayer_print "ERROR: No NDF files in playback directory tree."
-			Neuroplayer_notice Idle
+			Neuroplayer_notice "Idle"
 			set info(play_state) "Idle"
 			return ""
 		}
@@ -7969,7 +7969,7 @@ proc Neuroplayer_play {{command ""}} {
 	# Check that the play file exists.
 	if {![file exists $config(play_file)]} {
 		Neuroplayer_print "ERROR: Cannot find play file \"$config(play_file)\"."
-		Neuroplayer_notice Idle
+		Neuroplayer_notice "Idle"
 		set info(play_state) "Idle"
 		return ""
 	}
@@ -7978,7 +7978,7 @@ proc Neuroplayer_play {{command ""}} {
 	if {$config(play_file) != $info(play_file_saved)} {
 		if {[catch {LWDAQ_ndf_data_check $config(play_file)} error_message]} {
 			Neuroplayer_print "ERROR: Checking archive, $error_message."
-			Neuroplayer_notice Idle
+			Neuroplayer_notice "Idle"
 			set info(play_state) "Idle"
 			return ""
 		}
@@ -7998,7 +7998,7 @@ proc Neuroplayer_play {{command ""}} {
 			set metadata [LWDAQ_ndf_string_read $config(play_file)]
 		} error_message]} {
 			Neuroplayer_print "ERROR: $error_message."
-			Neuroplayer_notice Idle
+			Neuroplayer_notice "Idle"
 			set info(play_state) "Idle"
 			return ""
 		}
@@ -8063,7 +8063,7 @@ proc Neuroplayer_play {{command ""}} {
 
 	# If Pick or First we are done.
 	if {($info(play_state) == "Pick") || ($info(play_state) == "First")} {
-		Neuroplayer_notice Idle
+		Neuroplayer_notice "Idle"
 		set info(play_state) "Idle"
 		return ""
 	}
@@ -8088,7 +8088,7 @@ proc Neuroplayer_play {{command ""}} {
 			if {$i < 0} {
 				Neuroplayer_print "ERROR: Cannot find current play file\
 					\"[file tail $config(play_file)]\" in playback directory tree."
-				Neuroplayer_notice Idle
+				Neuroplayer_notice "Idle"
 				set info(play_state) "Idle"
 				return ""
 			}
@@ -8101,7 +8101,7 @@ proc Neuroplayer_play {{command ""}} {
 			} else {
 				Neuroplayer_print "ERROR: No earlier file in playback directory tree."
 				set config(play_time) 0.0
-				Neuroplayer_notice Idle
+				Neuroplayer_notice "Idle"
 				set info(play_state) "Idle"
 				return ""
 			}
@@ -8220,7 +8220,7 @@ proc Neuroplayer_play {{command ""}} {
 				[expr $message_length * ($config(play_index) + $info(buffer_size))] \
 				[expr $message_length * $info(block_size)]]} error_message]} {
 			Neuroplayer_print "ERROR: $error_message."
-			Neuroplayer_notice Idle
+			Neuroplayer_notice "Idle"
 			set info(play_state) "Idle"
 			return ""
 		}
@@ -8285,7 +8285,7 @@ proc Neuroplayer_play {{command ""}} {
 		# Stop now if play_stop_at_end is set. We don't have enough data
 		# to display a full interval.
 		if {$config(play_stop_at_end)} {
-			Neuroplayer_notice Idle
+			Neuroplayer_notice "Idle"
 			set info(play_state) "Idle"
 			return ""
 		}
@@ -8300,7 +8300,7 @@ proc Neuroplayer_play {{command ""}} {
 		if {$i < 0} {
 			Neuroplayer_print "ERROR: Cannot find current play file\
 				\"[file tail $config(play_file)]\" in playback directory tree."
-			Neuroplayer_notice Idle
+			Neuroplayer_notice "Idle"
 			set info(play_state) "Idle"
 			return ""
 		}
@@ -8327,7 +8327,7 @@ proc Neuroplayer_play {{command ""}} {
 					[Neuroplayer_clock_convert $new_start_time]\
 					when switching to [file tail $file_name]."
 			}
-			Neuroplayer_notice Idle
+			Neuroplayer_notice "Idle"
 			LWDAQ_post Neuroplayer_play
 			return ""
 		} else {
@@ -8339,7 +8339,7 @@ proc Neuroplayer_play {{command ""}} {
 			if {$info(play_activity) != "Wait"} {
 				Neuroplayer_print "Have $num_clocks clocks, need $play_num_clocks.\
 					Waiting for next archive to be recorded." verbose
-				Neuroplayer_notice Wait
+				Neuroplayer_notice "Wait"
 			}
 			LWDAQ_post Neuroplayer_play
 			return ""
@@ -8355,9 +8355,9 @@ proc Neuroplayer_play {{command ""}} {
 
 	# We have enough data to proceed with the interval.
 	if {$info(play_state) == "Play"} {
-		Neuroplayer_notice Play
+		Neuroplayer_notice "Play"
 	} else {
-		Neuroplayer_notice Busy
+		Neuroplayer_notice "Busy"
 	}
 
 	# By this point, start_index and end_index should be the indices within the
@@ -8790,8 +8790,8 @@ proc Neuroplayer_play {{command ""}} {
 		}
 	}
 
-	# Restore the Idle notice before plotting so it flashes during rapid playback.
-	Neuroplayer_notice Idle
+	# During slow playback, we flash the playback label.
+	if {$config(slow_play)} {Neuroplayer_notice "Idle"}
 
 	# Draw each enabled display. When we disable a display, remove any
 	# processor plots and draw the empty grid once.
@@ -8843,6 +8843,7 @@ proc Neuroplayer_play {{command ""}} {
 	if {$info(play_state) == "Play"} {
 		LWDAQ_post Neuroplayer_play
 	} else {
+   		Neuroplayer_notice "Idle"
 		set info(play_state) "Idle"
 	}
 
@@ -8905,10 +8906,10 @@ proc Neuroplayer_jump {{event ""} {verbose 1}} {
 
 	# Restore the Idle notice on Stop and show Busy during a jump.
 	if {($event == "Stop") } {
-		Neuroplayer_notice Idle
+		Neuroplayer_notice "Idle"
 		return ""
 	} else {
-		Neuroplayer_notice Busy
+		Neuroplayer_notice "Busy"
 	}
 
 	# In order to jump to the next or preceeding file, we must obtain
@@ -8926,7 +8927,7 @@ proc Neuroplayer_jump {{event ""} {verbose 1}} {
 			set error_message "ERROR: Cannot find current play file\
 				in playback directory tree."
 			Neuroplayer_print $error_message
-			Neuroplayer_notice Idle
+			Neuroplayer_notice "Idle"
 			return $error_message
 		}
 
@@ -8937,7 +8938,7 @@ proc Neuroplayer_jump {{event ""} {verbose 1}} {
 		if {$file_name == ""} {
 			set error_message "ERROR: Cannot find \"$event\" in playback directory tree."
 			Neuroplayer_print $error_message
-			Neuroplayer_notice Idle
+			Neuroplayer_notice "Idle"
 			return $error_message
 		}
 
@@ -8959,7 +8960,7 @@ proc Neuroplayer_jump {{event ""} {verbose 1}} {
 		if {![file exists $config(event_file)]} {
 			set error_message "ERROR: Cannot find \"[file tail $config(event_file)]\"."
 			Neuroplayer_print $error_message
-			Neuroplayer_notice Idle
+			Neuroplayer_notice "Idle"
 			return $error_message
 		}
 
@@ -8970,7 +8971,7 @@ proc Neuroplayer_jump {{event ""} {verbose 1}} {
 		if {[llength $event_list] < 1} {
 			set error_message "ERROR: Empty event list."
 			Neuroplayer_print error_message
-			Neuroplayer_notice Idle
+			Neuroplayer_notice "Idle"
 			return $error_message
 		}
 
@@ -9011,14 +9012,14 @@ proc Neuroplayer_jump {{event ""} {verbose 1}} {
 		if {$index < 0} {
 			set error_message "ERROR: Cannot find $pft in $config(play_dir)."
 			Neuroplayer_print $error_message
-			Neuroplayer_notice Idle
+			Neuroplayer_notice "Idle"
 			return $error_message
 		}
 		set pf [lindex $fl $index]
 		if {[catch {LWDAQ_ndf_data_check $pf} error_message]} {
 			set error_message "ERROR: Checking archive, $error_message."
 			Neuroplayer_print $error_message
-			Neuroplayer_notice Idle
+			Neuroplayer_notice "Idle"
 			return $error_message
 		}
 
@@ -9059,7 +9060,7 @@ proc Neuroplayer_jump {{event ""} {verbose 1}} {
 				\"[Neuroplayer_clock_convert $datetime]\"\
 				in playback directory tree."
 			Neuroplayer_print $error_message
-			Neuroplayer_notice Idle
+			Neuroplayer_notice "Idle"
 			return $error_message
 		}
 		# Read the payload length from the archive to which we are jumping
@@ -9073,7 +9074,7 @@ proc Neuroplayer_jump {{event ""} {verbose 1}} {
 		} error_message]} {
 			set error_message "ERROR: Checking archive, $error_message."
 			Neuroplayer_print $error_message
-			Neuroplayer_notice Idle
+			Neuroplayer_notice "Idle"
 			return $error_message
 		}
 
@@ -9084,7 +9085,7 @@ proc Neuroplayer_jump {{event ""} {verbose 1}} {
 				\"[Neuroplayer_clock_convert $datetime]\"\
 				in $config(play_dir)."
 			Neuroplayer_print $error_message
-			Neuroplayer_notice Idle
+			Neuroplayer_notice "Idle"
 			return $error_message
 		}
 
@@ -9096,7 +9097,7 @@ proc Neuroplayer_jump {{event ""} {verbose 1}} {
 	} else {
 		set error_message "ERROR: Invalid event \"[string range $event 0 60]\"."
 		Neuroplayer_print $error_message
-		Neuroplayer_notice Idle
+		Neuroplayer_notice "Idle"
 		return $error_message
 	}
 
@@ -9266,7 +9267,7 @@ proc Neuroplayer_video_watchdog {} {
 		|| ($info(gui) && ![winfo exists $info(window)]) \
 		|| !$config(video_enable)} {
 		Neuroplayer_video_close
-		Neuroplayer_notice Idle
+		Neuroplayer_notice "Idle"
 		set info(video_state) "Idle"
 		return ""
 	}
@@ -9278,7 +9279,7 @@ proc Neuroplayer_video_watchdog {} {
 		# issues a command, because any such command will conflict with continued
 		# video playback.
 		catch {puts $info(video_channel) "videoplayer stop"}
-		Neuroplayer_notice Idle
+		Neuroplayer_notice "Idle"
 		set info(video_state) "Idle"
 		Neuroplayer_print "Video playback aborted by user command." verbose
 		LWDAQ_post [list Neuroplayer_video_watchdog]
@@ -9327,7 +9328,7 @@ proc Neuroplayer_video_watchdog {} {
 			# Force the Viodeoplayer to close. Terminate the watchdog.
 			Neuroplayer_print "ERROR: $error_message Video playback aborted." verbose
 			Neuroplayer_video_close
-			Neuroplayer_notice Idle
+			Neuroplayer_notice "Idle"
 			set info(video_state) "Idle"
 			return ""
 		}
@@ -9336,7 +9337,7 @@ proc Neuroplayer_video_watchdog {} {
 		if {!$busy} {
 			Neuroplayer_print "Playback of $vf complete at video time $vtime s,\
 				played $fcnt frames." verbose
-			Neuroplayer_notice Idle
+			Neuroplayer_notice "Idle"
 			set info(video_state) "Idle"
 		}
 
@@ -9617,14 +9618,14 @@ proc Neuroplayer_video_play {datetime length} {
 	while {[gets $info(video_channel) message] > 0} {
 		if {[LWDAQ_is_error_result $message]} {
 			Neuroplayer_print "$message"
-			Neuroplayer_notice Idle
+			Neuroplayer_notice "Idle"
 			set info(video_state) "Idle"
 			return ""
 		}
 	}
 
 	# Set the video state to play.
-	Neuroplayer_notice Video
+	Neuroplayer_notice "Video"
 	set info(video_state) "Play"
 
 	# Return the list of files and intervals.
