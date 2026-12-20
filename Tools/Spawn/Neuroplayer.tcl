@@ -50,7 +50,7 @@ proc Neuroplayer_init {} {
 # library. We can look it up in the LWDAQ Command Reference to find out more
 # about what it does.
 #
-	LWDAQ_tool_init "Neuroplayer" "181"
+	LWDAQ_tool_init "Neuroplayer" "182"
 #
 # If a graphical tool window already exists, we abort our initialization.
 #
@@ -561,7 +561,7 @@ proc Neuroplayer_init {} {
 # The Event Classifier default settings.
 #
 	set info(classifier_window) $info(window)\.classifier
-	set info(handler_window) $info(classifier_window).hdlr
+	set info(handler_window) $info(window).handler
 	set info(handler_container) $info(handler_window).hc
 	set info(handler_frame) $info(handler_container).hf
 	set info(handler_text) "stdout"
@@ -3740,8 +3740,10 @@ proc Neuroclassifier_processing {characteristics} {
 						} else {
 							set type "Unknown"
 						}
-						Neuroclassifier_highlight [Neuroclassifier_find $closest 1] \
-							$info(classifier_ne_color)
+						if {[winfo exists $info(classifier_window)]} {
+							Neuroclassifier_highlight [Neuroclassifier_find $closest 1] \
+								$info(classifier_ne_color)
+						}
 					} else {
 						set type "Unknown"
 					}
@@ -3760,8 +3762,10 @@ proc Neuroclassifier_processing {characteristics} {
 			}
 
 			# We plot the interval on the screen as a displayed point.
-			Neuroclassifier_plot displayed \
-				"$fn $pt $id $type [lrange $idc $info(cbo) end]"
+			if {[winfo exists $info(classifier_window)]} {
+				Neuroclassifier_plot displayed \
+					"$fn $pt $id $type [lrange $idc $info(cbo) end]"
+			}
 		}
 
 		# Add the classification of this interval to our list of interval
@@ -4097,7 +4101,7 @@ proc Neuroclassifier_batch {{state "Create"}} {
 	upvar #0 Neuroplayer_config config
 
 	if {$info(classifier_state) != "Idle"} {return ""}
-	set w $info(classifier_window)\.nbc
+	set w $info(window)\.nbc
 
 	if {$state == "Create"} {
 		if {[winfo exists $w]} {
