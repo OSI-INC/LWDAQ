@@ -566,6 +566,7 @@ proc Neuroplayer_init {} {
 	set info(handler_frame) $info(handler_container).hf
 	set info(handler_text) "stdout"
 	set info(classifier_events) [list]
+	set info(classifier_loaded_events) [list]
 	set info(classifier_enable_list) [list]
 	set info(classifier_continue) "0"
 	set info(classifier_state) "Idle"
@@ -3506,22 +3507,26 @@ proc Neuroclassifier_refresh_step {} {
 }
 
 #
-# Neuroclassifier_classify finds the event in the classifier's memory-resident
-# event library that is the best match to one with the metrics provided. The
-# routine returns the closest event in a string using nearest-neighbor matching
-# in which only the enabled metrics participate. The routine set the global
-# classifier match parameter to indicate the separation of the event from its
-# closest neighbor. We pass the event library as the second argument to the
-# routine, and a setup flag as a third argument. When this flag is set, the
-# routine passes the library into the lwdaq nearest neighbor engine. Subsequent
-# calls to the engine, initiated when the setup flag is cleared, will use the
-# previously established library.
+# Neuroclassifier_classify returns the closest library event and sets
+# classifier_match to its distance from the supplied point. Only enabled
+# metrics participate. When we supply a library, the nearest-neighbor engine
+# retains the coordinates and we retain the complete events in the same order.
+# Omit the library or pass "Reuse" to use this pair again with the same metric
+# selection. An empty library clears the retained events. Without a library
+# we return an empty string.
 #
-proc Neuroclassifier_classify {metrics lib setup} {
+proc Neuroclassifier_classify {metrics {lib "Reuse"}} {
 	upvar #0 Neuroplayer_config config
 	upvar #0 Neuroplayer_info info
 
-	# If the classifier library in the calling routine is empty, abort.
+	# Check the length first to avoid converting a long list to a string. A
+	# failed load must not leave the previous library available for reuse.
+	set reuse [expr {([llength $lib] == 1) && ($lib eq "Reuse")}]
+	if {$reuse} {
+		set lib $info(classifier_loaded_events)
+	} else {
+		set info(classifier_loaded_events) [list]
+	}
 	if {[llength $lib] == 0} {return ""}
 
 	# Make a list of the indices of the enabled metrics within an event line. We
@@ -3546,7 +3551,9 @@ proc Neuroclassifier_classify {metrics lib setup} {
 	# routine has already been set up, we just pass the current event into
 	# the routine.
 	if {[catch {
-		if {$setup} {
+		if {$reuse} {
+			set index [lwdaq nearest_neighbor $enabled_metrics]
+		} else {
 			set nnl ""
 			foreach c $lib {
 				foreach i $index_list {
@@ -3554,37 +3561,35 @@ proc Neuroclassifier_classify {metrics lib setup} {
 				}
 			}
 			set index [lwdaq nearest_neighbor $enabled_metrics $nnl]
-		} else {
-			set index [lwdaq nearest_neighbor $enabled_metrics]
 		}
 	} error_result]} {
 		Neuroplayer_print "ERROR: $error_result"
 		return ""
 	}
 
-	if {![LWDAQ_is_error_result $index]} {
-		set closest [lindex $lib [expr $index-1]]
-	} else {
-		set closest 0
+	if {[LWDAQ_is_error_result $index]} {
 		Neuroplayer_print $index
 		Neuroplayer_print "ERROR: The classified event is incorrectly formatted."
+		return ""
 	}
+	set closest [lindex $lib [expr $index-1]]
 
 	set distance 0.0
 	foreach i $index_list {
 		set z1 [lindex $metrics [expr $i-$info(sii)-$info(cbo)-1]]
 		if {![string is double -strict $z1]} {
 			Neuroplayer_print "ERROR: Invalid metrics provided by processor."
-			return $closest
+			return ""
 		}
 		set z2 [lindex $closest $i]
 		if {![string is double -strict $z2]} {
 			Neuroplayer_print "ERROR: Invalid metrics provided by matching event."
-			return $closest
+			return ""
 		}
 		set distance [expr $distance + ($z1-$z2)*($z1-$z2)]
 	}
 	set info(classifier_match) [format %.3f [expr sqrt($distance)]]
+	if {!$reuse} {set info(classifier_loaded_events) $lib}
 
 	return $closest
 }
@@ -3726,8 +3731,7 @@ proc Neuroclassifier_processing {characteristics} {
 				# using the library.
 					set closest [Neuroclassifier_classify \
 						[lrange $idc [expr $info(cbo)+1] end] \
-						[Neuroclassifier_enabled_events] \
-						1]
+						[Neuroclassifier_enabled_events]]
 
 					# A non-empty string for closest means a nearest match
 					# was found. Otherwise the matching failed, perhaps because
@@ -4277,8 +4281,6 @@ proc Neuroclassifier_batch {{state "Create"}} {
 		}
 		set etmi [expr $info(cbo)+abs($tmi)]
 
-		set info(npc_setup) 1
-
 		set metrics_start [expr $info(cbo)+1]
 		set metrics_end [expr $info(cbo)+[llength $config(classifier_metrics)]]
 		set match_count 0
@@ -4383,10 +4385,14 @@ proc Neuroclassifier_batch {{state "Create"}} {
 								incr event_count
 								set baseline_pwr [lindex $c $info(cbo)]
 								set metrics [lrange $c $metrics_start $metrics_end]
-								set closest [Neuroclassifier_classify \
-									$metrics \
-									$lib $info(npc_setup)]
-								set info(npc_setup) 0
+								if {$event_count == 1} {
+									set closest [Neuroclassifier_classify $metrics $lib]
+								} else {
+									set closest [Neuroclassifier_classify $metrics]
+								}
+								if {$closest == ""} {
+									error "Cannot classify channel $id at $play_time s in $archive."
+								}
 								if {$info(classifier_match) <= \
 										$config(classifier_match_limit)} {
 									set type [lindex $closest [expr $info(sii)+$info(cto)]]
