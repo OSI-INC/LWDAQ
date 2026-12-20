@@ -8790,8 +8790,11 @@ proc Neuroplayer_play {{command ""}} {
 		}
 	}
 
-	# During slow playback, we flash the playback label.
-	if {$config(slow_play)} {Neuroplayer_notice "Idle"}
+	# We are done reconstructing and processing the interval, and have only plotting
+	# and video playback remaining. We set the player notice to Idle so that, during
+	# rapid playback, it will flash to show progress. We do not change the state of
+	# the player do Idle, only the notification label.
+	Neuroplayer_notice "Idle"
 
 	# Draw each enabled display. When we disable a display, remove any
 	# processor plots and draw the empty grid once.
