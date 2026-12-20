@@ -4391,11 +4391,13 @@ proc Neuroclassifier_batch {{state "Create"}} {
 									set closest [Neuroclassifier_classify $metrics]
 								}
 								if {$closest == ""} {
-									error "Cannot classify channel $id at $play_time s in $archive."
+									error "Cannot classify channel $id at\
+										$play_time s in $archive."
 								}
 								if {$info(classifier_match) <= \
 										$config(classifier_match_limit)} {
-									set type [lindex $closest [expr $info(sii)+$info(cto)]]
+									set type [lindex $closest \
+										[expr $info(sii)+$info(cto)]]
 								} else {
 									set type "Unknown"
 								}
@@ -4416,13 +4418,14 @@ proc Neuroclassifier_batch {{state "Create"}} {
 						set info(classifier_state) "Idle"
 						Neuroclassifier_notice
 						LWDAQ_print $info(npc_t) ""
-						LWDAQ_print $info(npc_t) "Classification aborded by stop command."
+						LWDAQ_print $info(npc_t) "Classification aborted by stop command."
 						return ""
 					}
 				}
 				
-				# We complete the single line we began with the file name above, and record
-				# the event counts for each selected channel and selected event type.
+				# We complete the single line we began with the file name above,
+				# and record the event counts for each selected channel and
+				# selected event type.
 				for {set id $info(min_id)} {$id <= $info(max_id)} {incr id} {
 					if {$info(npc_en_$id)} {
 						LWDAQ_print -nonewline $info(npc_t) "$id " $info(title_color)
