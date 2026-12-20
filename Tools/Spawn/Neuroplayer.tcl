@@ -72,6 +72,9 @@ proc Neuroplayer_init {} {
 #
 	set info(vt_image) "_Neuroplayer_vt_image_"
 	set info(af_image) "_Neuroplayer_af_image_"
+	# Both displays start with empty grids.
+	set info(vt_clear) 1
+	set info(af_clear) 1
 	set info(data_image) "_Neuroplayer_data_image_"
 	set info(buffer_image) "_Neuroplayer_buffer_image_"
 	lwdaq_image_destroy $info(vt_image)
@@ -7436,30 +7439,30 @@ proc Neuroplayer_color_swap {id w e x y} {
 }
 
 #
-# Neuroplayer_fresh_graphs resets the signal, values, and spectrum strings
-# in preparation for processing a new interval. When graphics are available,
-# we clear the overlays of the value-time and amplitude-frequency images and
-# draw the graph grids. If clear_screen is true, we call Neuroplayer_draw_graphs
-# to display the empty graphs.
+# Neuroplayer_fresh_vt clears the value-time image and prepares its grid.
 #
-proc Neuroplayer_fresh_graphs {{clear_screen 0}} {
+proc Neuroplayer_fresh_vt {} {
 	upvar #0 Neuroplayer_info info
 	upvar #0 Neuroplayer_config config
-	global LWDAQ_Info
-
-	set info(signal) "0 0"
-	set info(values) "0"
-	set info(spectrum) "0 0"
 
 	if {![winfo exists $info(window)]} {return ""}
-
 	lwdaq_graph "0 0" $info(vt_image) -fill 1 \
-			-x_min 0 -x_max 1 -x_div $config(t_div) \
-			-y_min 0 -y_max 1 -y_div $config(v_div) \
-			-color 1
+		-x_min 0 -x_max 1 -x_div $config(t_div) \
+		-y_min 0 -y_max 1 -y_div $config(v_div) \
+		-color 1
+	return ""
+}
 
+#
+# Neuroplayer_fresh_af clears the amplitude-frequency image and prepares its grid.
+#
+proc Neuroplayer_fresh_af {} {
+	upvar #0 Neuroplayer_info info
+	upvar #0 Neuroplayer_config config
+
+	if {![winfo exists $info(window)]} {return ""}
 	lwdaq_graph "0 0" $info(af_image) -fill 1 -x_min 0 -x_max 1 -y_min 0 -y_max 1
-
+	
 	if {$config(log_frequency)} {
 		if {$config(f_min) < [lindex $info(log_lines) 0]} {
 			set config(f_min) [lindex $info(log_lines) 0]
@@ -7477,7 +7480,7 @@ proc Neuroplayer_fresh_graphs {{clear_screen 0}} {
 			-y_min 0 -y_max 1 -y_div 0 \
 			-color 1
 	}
-
+	
 	if {$config(log_amplitude)} {
 		if {$config(a_min) < [lindex $info(log_lines) 0]} {
 			set config(a_min) [lindex $info(log_lines) 0]
@@ -7496,34 +7499,38 @@ proc Neuroplayer_fresh_graphs {{clear_screen 0}} {
 			-color 1
 	}
 
-	if {$clear_screen} {
-		Neuroplayer_draw_graphs
-	}
-
-	LWDAQ_support
 	return ""
 }
 
 #
-# Neuroplayer_draw_graphs draws the vt and af graphs in the two view windows in
-# the Neuroplayer, and in the separate view windows, if they exist.
+# Neuroplayer_draw_vt displays the value-time image in the Neuroplayer and
+# in its magnified view, if open.
 #
-proc Neuroplayer_draw_graphs {} {
+proc Neuroplayer_draw_vt {} {
 	upvar #0 Neuroplayer_info info
 	upvar #0 Neuroplayer_config config
-	global LWDAQ_Info
 
 	if {!$info(gui)} {return ""}
-
 	lwdaq_draw $info(vt_image) $info(vt_photo)
 	if {[winfo exists $info(vt_view)]} {
 		lwdaq_draw $info(vt_image) $info(vt_view_photo) -zoom $config(vt_view_zoom)
 	}
+	return ""
+}
+
+#
+# Neuroplayer_draw_af displays the amplitude-frequency image in the Neuroplayer
+# and in its magnified view, if open.
+#
+proc Neuroplayer_draw_af {} {
+	upvar #0 Neuroplayer_info info
+	upvar #0 Neuroplayer_config config
+
+	if {!$info(gui)} {return ""}
 	lwdaq_draw $info(af_image) $info(af_photo)
 	if {[winfo exists $info(af_view)]} {
 		lwdaq_draw $info(af_image) $info(af_view_photo) -zoom $config(af_view_zoom)
 	}
-
 	return ""
 }
 
@@ -7606,11 +7613,17 @@ proc Neuroplayer_magnified_view {figure} {
 	LWDAQ_bind_command_key $w Down [list LWDAQ_post {Neuroplayer_jump Previous_NDF 0}]
 	LWDAQ_bind_command_key $w less [list LWDAQ_post {Neuroplayer_jump Current_NDF 0}]
 
-	Neuroplayer_draw_graphs
+	# A processor may have plotted on an image whose display is clear.
+	if {$figure == "vt"} {
+		if {$info(vt_clear)} {Neuroplayer_fresh_vt}
+		Neuroplayer_draw_vt
+	} else {
+		if {$info(af_clear)} {Neuroplayer_fresh_af}
+		Neuroplayer_draw_af
+	}
 
 	return $figure
 }
-
 
 #
 # Neuroplayer_plot_signal plots a signal in the overlay of vt_image by
@@ -7889,7 +7902,6 @@ proc Neuroplayer_play {{command ""}} {
 		set info(play_time_copy) $config(play_time)
 		set info(play_time_saved) $config(play_time)
 		set info(play_file_saved) "none"
-		Neuroplayer_fresh_graphs 1
 		if {![string match $config(play_dir)* $config(play_file)]} {
 			Neuroplayer_print "WARNING: Directory tree changed\
 				to include new play file."
@@ -7901,7 +7913,6 @@ proc Neuroplayer_play {{command ""}} {
 	# playback.
 	if {$info(play_state) == "PickDir"} {
 		Neuroplayer_pick play_dir
-		Neuroplayer_fresh_graphs 1
 		set info(play_state) "First"
 	}
 
@@ -7914,8 +7925,6 @@ proc Neuroplayer_play {{command ""}} {
 		set config(play_time) 0.0
 		set info(play_time_copy) $config(play_time)
 		set info(play_time_saved) 0.0
-		Neuroplayer_fresh_graphs 1
-		set info(play_state) "Repeat"
 	}
 
 	# If First or Last, we find the first or last NDF file in the
@@ -7939,7 +7948,22 @@ proc Neuroplayer_play {{command ""}} {
 		set config(play_time) 0.0
 		set info(play_time_copy) $config(play_time)
 		set info(play_file_saved) "none"
-		Neuroplayer_fresh_graphs 1
+	}
+
+	# Clear both displays when selecting or reloading an archive, even if
+	# we will not be playing an interval immediately.
+	if {$info(play_state) in {Pick First Last Reload}} {
+		set info(signal) "0 0"
+		set info(values) "0"
+		set info(spectrum) "0 0"
+		Neuroplayer_fresh_vt
+		Neuroplayer_fresh_af
+		Neuroplayer_draw_vt
+		Neuroplayer_draw_af
+		set info(vt_clear) 1
+		set info(af_clear) 1
+		if {$info(play_state) == "Reload"} {set info(play_state) "Repeat"}
+		if {$info(gui)} {LWDAQ_support}
 	}
 
 	# Check that the play file exists.
@@ -8474,10 +8498,14 @@ proc Neuroplayer_play {{command ""}} {
 		[expr $config(play_time)+$info(play_interval_copy)] s,\
 		using $num_messages messages, including $num_clocks clocks." verbose
 
-	# Clear the Neuroplayer graphs in preparation for new data. Do  not clear the
-	# display, because we want to refresh the display only when we have the new
-	# set of graphs ready.
-	Neuroplayer_fresh_graphs
+	# Prepare both images for the processor, even when their displays are
+	# disabled. Leave the previous interval on the screen until we finish.
+	set info(signal) "0 0"
+	set info(values) "0"
+	set info(spectrum) "0 0"
+	Neuroplayer_fresh_vt
+	Neuroplayer_fresh_af
+	if {$info(gui)} {LWDAQ_support}
 
 	# Clear the Neurotracker graphs.
 	Neurotracker_fresh_graphs
@@ -8652,9 +8680,8 @@ proc Neuroplayer_play {{command ""}} {
 
 		set info(signal) [Neuroplayer_signal]
 		set info(values) [Neuroplayer_values]
-		if {$config(enable_vt)} {
-			Neuroplayer_plot_signal
-		}
+		set original_signal $info(signal)
+		set plot_original_signal 1
 
 		if {$config(enable_af) || $config(af_calculate)} {
 			set info(spectrum) [Neuroplayer_spectrum]
@@ -8683,6 +8710,12 @@ proc Neuroplayer_play {{command ""}} {
 					break
 				}
 			}
+		}
+
+		# A processor can plot a filtered signal and set plot_original_signal
+		# to zero to suppress the original trace for this channel alone.
+		if {$config(enable_vt) && $plot_original_signal} {
+			Neuroplayer_plot_signal "" $original_signal
 		}
 
 		if {$info(export_state) == "Play"} {
@@ -8760,8 +8793,24 @@ proc Neuroplayer_play {{command ""}} {
 	# Restore the Idle notice before plotting so it flashes during rapid playback.
 	Neuroplayer_notice Idle
 
-	# Draw the graphs on the screen.
-	Neuroplayer_draw_graphs
+	# Draw each enabled display. When we disable a display, remove any
+	# processor plots and draw the empty grid once.
+	if {$config(enable_vt)} {
+		Neuroplayer_draw_vt
+		set info(vt_clear) 0
+	} elseif {!$info(vt_clear)} {
+		Neuroplayer_fresh_vt
+		Neuroplayer_draw_vt
+		set info(vt_clear) 1
+	}
+	if {$config(enable_af)} {
+		Neuroplayer_draw_af
+		set info(af_clear) 0
+	} elseif {!$info(af_clear)} {
+		Neuroplayer_fresh_af
+		Neuroplayer_draw_af
+		set info(af_clear) 1
+	}
 	Neurotracker_draw_graphs
 	Neuroplayer_overview_cursor
 
@@ -9913,7 +9962,10 @@ proc Neuroplayer_close {} {
 
 Neuroplayer_init
 Neuroplayer_open
-Neuroplayer_fresh_graphs 1
+Neuroplayer_fresh_vt
+Neuroplayer_fresh_af
+Neuroplayer_draw_vt
+Neuroplayer_draw_af
 
 return ""
 
