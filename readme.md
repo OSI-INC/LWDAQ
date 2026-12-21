@@ -26,7 +26,6 @@ The LWDAQ software runs on Windows, Linux, MacOS, and Raspberry Pi. You can down
 5. Double-click `LWDAQ.app`.
 6. If macOS refuses to open LWDAQ, dismiss the warning and open System Settings → Privacy & Security. Scroll down to the Security section and click Open Anyway.
 7. Confirm that you wish to open LWDAQ and authenticate if requested.
-
-Subsequent launches of LWDAQ should require only a double-click on the application icon.
+8. Quit LWDAQ and launch again by double-clicking. The application should launch without any further warnings.
 
 
