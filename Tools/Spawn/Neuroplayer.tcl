@@ -561,7 +561,7 @@ proc Neuroplayer_init {} {
 	set config(vt_view_zoom) "2"
 	set config(af_view_zoom) "2"
 #
-# The Event Classifier default settings.
+# The Neuroclassifier default settings.
 #
 	set info(classifier_window) $info(window)\.classifier
 	set info(handler_window) $info(window).handler
@@ -596,12 +596,12 @@ proc Neuroplayer_init {} {
 # The following configuration variable is here for compatibility with older
 # processing scripts that defined their handlers themselves. Its presence stops
 # a reference to this variable raising an error. Setting its value to one,
-# opening the Classifier window, opening the Event Handler, and checking Enable,
+# opening the Neuroclassifier window, opening the Event Handler, and checking Enable,
 # then closing the Event Handler window will enable the handler.
 #
 	set config(enable_handler) "0"
 #
-# The Event Classifier colors. We have j for jump button, c for change button, d
+# The Neuroclassifier colors. We have j for jump button, c for change button, d
 # for disable button and disabled event background, se for selected or exact
 # match event background, ne for nearest event background, mg for map grid, and
 # m for metric.
@@ -613,7 +613,7 @@ proc Neuroplayer_init {} {
 	set info(classifier_ne_color) "lightblue"
 	set info(classifier_mg_color) "gray"
 #
-# The Event Classifier short-name parameters, which we will explain. The "sii"
+# The Neuroclassifier short-name parameters, which we will explain. The "sii"
 # parameter is "signal identifier index", "cto" is "classifier time offset", and
 # "cbo" is "classifier basseline power offset".
 #
@@ -2650,18 +2650,18 @@ proc Neuroplayer_overview_newndf {step} {
 }
 
 #
-# Neuroclassifier_open opens the Event Classifier panel, which provides access
-# to all Event Classifier functions, including the Batch Classifier. The open
+# Neuroclassifier_open opens the Neuroclassifier panel, which provides access to
+# all Neuroclassifier functions, including the Batch Classifier. The open
 # routine itself does not perform any classifier functions. All routines with
-# names beginning with "Neuroclassifier" are providing services to the Event
-# Classifier and Batch Classifier. The Event Classifier allows us to view, jump
-# to, and manipulate a library of events. The Batch Classifier allows us to
-# classify signal intervals using the library. The Event Classifier lists events
+# names beginning with "Neuroclassifier" are providing services to the
+# Neuroclassifier and Batch Classifier. The Neuroclassifier allows us to view,
+# jump to, and manipulate a library of events. The Batch Classifier allows us to
+# classify signal intervals using the library. The Neuroclassifier lists events
 # like this:
 #
 #	archive.ndf time channel event_type baseline_power m1 m2...
 #
-# The Event Classifier expects an interval processor to produce characteristics
+# The Neuroclassifier expects an interval processor to produce characteristics
 # lines in the same format, except the line can contain characteristics for
 # multiple channels. The baseline power should be in units of kilo-square
 # counts. The remaining characteristics are "metrics", each of which represent
@@ -2673,13 +2673,13 @@ proc Neuroplayer_overview_newndf {step} {
 # reference events for classification, and "L" for "Loss", meaning reception is
 # poor.
 #
-# The Classifier arbitrates access to its event library by means of the
-# classifier_state variable. When the Classifier is available, its state is
+# The Neuroclassifier arbitrates access to its event library by means of the
+# classifier_state variable. When the Neuroclassifier is available, its state is
 # "Idle". When occupied, its state is the name of the process occupying it.
 # Each routine that requires access to the library checks the state before
 # proceeding. Routines that provide services to other processes accept an
 # optional caller argument. If the caller is the process occupying the
-# Classifier, we allow the operation to proceed. An empty caller indicates
+# Neuroclassifier, we allow the operation to proceed. An empty caller indicates
 # an interactive command from the user. We print the results of interactive
 # commands for the user's benefit, while commands issued by other processes
 # execute silently.
@@ -2699,7 +2699,7 @@ proc Neuroclassifier_open {} {
 		return $w
 	}
 	toplevel $w
-	wm title $w "Event Classifier for Neuroplayer $info(version)"
+	wm title $w "Neuroclassifier for Neuroplayer $info(version)"
 
 	# Create the classifier user interface.
 	frame $w.controls1
@@ -2808,15 +2808,15 @@ proc Neuroclassifier_sigmoidal {x center exponent} {
 }
 
 #
-# Neuroclassifier_notice updates the Classifier's notification label. It does
+# Neuroclassifier_notice updates the Neuroclassifier's notification label. It does
 # not adjust the classifier state, but it uses the state to decide what to
 # present in the notification label. It takes three optional arguments: caller
 # name, forground color, and background color. These have default values empty,
-# white, and black respectively. If the Classifier is busy, and the name is
+# white, and black respectively. If the Neuroclassifier is busy, and the name is
 # empty, the notice routine picks "Reprocess" or "Refresh" based upon the
 # existence of the reprocessing index. If we pass any other name while busy, the
 # routine does nothing. If we are not busy, and the name is empty, we display
-# the numebr of entries in the current Classifier library. If the name we pass
+# the numebr of entries in the current Neuroclassifier library. If the name we pass
 # is not empty, we display the name. This last application of the routine is the
 # one we use to display the most recent event classification with its
 # processor-provided color coding in the notification label. 
@@ -2839,10 +2839,10 @@ proc Neuroclassifier_notice {{name ""} {fg white} {bg black}} {
 }
 
 #
-# Neuroclassifier_active tells us if the Classifier is performing classification
+# Neuroclassifier_active tells us if the Neuroclassifier is performing classification
 # on each new playback interval. It considers graphical and non-graphical users
-# of the Classifier. Non-graphical users will enable the classifier with its
-# enable flag. Graphical users enable it by opening the Classifier window.
+# of the Neuroclassifier. Non-graphical users will enable the classifier with its
+# enable flag. Graphical users enable it by opening the Neuroclassifier window.
 #
 proc Neuroclassifier_active {} {
 	upvar #0 Neuroplayer_info info
@@ -2867,9 +2867,9 @@ proc Neuroclassifier_active {} {
 # Neuroclassifier_plot takes an event and plots it at a point in the map
 # given by the x and y metrics selected by the user. These metrics come from
 # the characteristics provided with the event string. The color of the point
-# on the map is given by the list of event types and colors in the Classifier
+# on the map is given by the list of event types and colors in the Neuroclassifier
 # types parameter. The relationship between the names of metrics and their
-# location in the characteristics is given by the Classifier metrics
+# location in the characteristics is given by the Neuroclassifier metrics
 # parameters. Point (0,0) is the lower-left corner of the map. Point (1,1)
 # is the upper-right corner. The tag allows the routine to tag the point
 # it plots. If the tag is "displayed", we plot the point as a white square
@@ -3040,10 +3040,10 @@ proc Neuroclassifier_select {event} {
 }
 
 #
-# Neuroclassifier_jump operates upon events in the Classifier event list. It
-# hilites the event in the list display, brings its point to the foreground in
-# the event map, and instructs the Neuroplayer to jump to the event. The event
-# can be specified as an integer index or an event string, as accepted by
+# Neuroclassifier_jump operates upon events in the Neuroclassifier event list.
+# It hilites the event in the list display, brings its point to the foreground
+# in the event map, and instructs the Neuroplayer to jump to the event. The
+# event can be specified as an integer index or an event string, as accepted by
 # Neuroclassifier_find.
 #
 proc Neuroclassifier_jump {event {caller ""}} {
@@ -3052,7 +3052,8 @@ proc Neuroclassifier_jump {event {caller ""}} {
 
 	if {($info(classifier_state) != "Idle") \
 		&& ($caller != $info(classifier_state))} {
-		Neuroplayer_print "ERROR: Classifier cannot jump during $info(classifier_state)."
+		Neuroplayer_print "ERROR: Neuroclassifier cannot jump during\
+			$info(classifier_state)."
 		return ""
 	}
 	set index [Neuroclassifier_find $event]
@@ -3086,7 +3087,7 @@ proc Neuroclassifier_jump {event {caller ""}} {
 # be "Unknown" when the event is first added to the list, but we can change the
 # type by pressing the C button and the type will cycle through those available
 # in the event classification processor that must be defined and enabled in the
-# Neuroplayer for the Event Classifier to operate. The J button causes the
+# Neuroplayer for the Neuroclassifier to operate. The J button causes the
 # Neuroplayer to jump to the event, where it will be processed. The D button
 # disables the event. A disabled event remains in the list with a different
 # background and an E button to enable it again. We reprocess disabled events
@@ -3400,10 +3401,11 @@ proc Neuroclassifier_metric_display {} {
 }
 
 #
-# Neuroclassifier_replace takes an event list and installs it as the Classifier
-# event list, with all events enabled, and all events plotted on the map and
-# drawn in the list window, with no event hilited. The calling routine must
-# establish that the Classifier is idle before calling this routine.
+# Neuroclassifier_replace takes an event list and installs it as the
+# Neuroclassifier event list, with all events enabled, and all events plotted on
+# the map and drawn in the list window, with no event hilited. The calling
+# routine must establish that the Neuroclassifier is idle before calling this
+# routine.
 #
 proc Neuroclassifier_replace {event_list} {
 	upvar #0 Neuroplayer_info info
@@ -3650,7 +3652,7 @@ proc Neuroclassifier_processing {characteristics} {
 	}
 	lappend idcs $idc
 
-	# Clear the previous interval if the Classifier is on display.
+	# Clear the previous interval if the Neuroclassifier is on display.
 	if {[winfo exists $info(classifier_window)]} {
 		set t $info(classifier_text)
 		set c $info(classifier_map)
@@ -3895,7 +3897,7 @@ proc Neuroclassifier_compare {} {
 	upvar #0 Neuroplayer_config config
 	upvar #0 Neuroplayer_info info
 
-	# Don't start comparing unless the Classifier is idle.
+	# Don't start comparing unless the Neuroclassifier is idle.
 	if {$info(classifier_state) != "Idle"} {
 		Neuroplayer_print "ERROR: Cannot compare events during $info(classifier_state)."
 		return ""
@@ -4467,7 +4469,7 @@ proc Neuroclassifier_batch {{state "Create"}} {
 		}
 		
 		# We are done with all the input files, so close the output file,
-		# report, and return the Classifier to Idle.
+		# report, and return the Neuroclassifier to Idle.
 		catch {close $of}
 		LWDAQ_print $info(npc_t) "Total of $total_interval_count intervals,\
 			$total_loss_count with signal loss,\
@@ -4587,7 +4589,7 @@ proc Neuroclassifier_reload {} {
 # intervals. Depending upon the action we pass it, it will create an Event
 # Handler window, pick a handler file, edit a handler file, or delete a handler.
 # When the handler script is executed, it checks the "action" variable to see
-# if it is "Load", "Handle", or "Unload", and acts accordingly.
+# if it is "Load", "Draw", "Handle", or "Unload" and acts accordingly.
 #
 proc Neuroclassifier_handler {{action "Create"}} {
 	upvar #0 Neuroplayer_config config
@@ -4636,8 +4638,8 @@ proc Neuroclassifier_handler {{action "Create"}} {
 		entry $f.hfe -textvariable Neuroplayer_config(handler_file) -width 60
 		pack $f.hfl $f.hfe -side left -expand 1
 		
-		# Create the container frame that will later contain the 
-		# frame that holds the handler widgets.
+		# The Neuroclassifier supplies the container. The handler creates its
+		# own frame within the container when we ask it to draw.
 		frame $hc -highlightthickness 3 -highlightbackground gray25 \
 			-padx 4 -pady 4
 		pack $hc -side top -fill x
@@ -4648,8 +4650,20 @@ proc Neuroclassifier_handler {{action "Create"}} {
 			set Neuroplayer_info(handler_text) $Neuroplayer_info(text)
 		}
 		
-		# Return the window name.
+		# Restore the controls of a loaded handler without resetting its state.
+		Neuroclassifier_handler "Draw"
 		return $hw
+	}
+
+	if {$action == "Draw"} {
+		if {!$info(gui) || ($info(handler_script) == "")} {return ""}
+		if {![winfo exists $hc] || [winfo exists $hf]} {return ""}
+		try {
+			eval $info(handler_script)
+		} on error {error_message} {
+			LWDAQ_print $info(handler_text) "ERROR: $error_message"
+		}
+		return ""
 	}
 	
 	if {$action == "Pick"} {
@@ -4671,16 +4685,17 @@ proc Neuroclassifier_handler {{action "Create"}} {
 	
 	if {$action == "Unload"} {
 		try {
+			# Remove the widgets before the handler unsets their variables.
+			if {$info(gui) && [winfo exists $hf]} {
+				destroy $hf
+				$hc configure -width 1 -height 1
+			}
 			eval $info(handler_script)
 		} on error {error_message} {
 			LWDAQ_print $info(handler_text) "ERROR: $error_message"
 		} finally {
 			set info(handler_script) ""
 			set info(enable_handler) 0
-			if {[winfo exists $hf]} {
-				destroy $hf
-				$hc configure -width 1 -height 1
-			}
 		}
 		return ""
 	}
@@ -4694,13 +4709,10 @@ proc Neuroclassifier_handler {{action "Create"}} {
 				close $f
 			}
 			Neuroclassifier_handler "Unload"
-			if {[winfo exists $hc]} {
-				frame $hf
-				pack $hf -side top -fill x
-			}
 			eval $script
 			set info(handler_script) $script
 			LWDAQ_print $info(handler_text) "Loaded \"$config(handler_file)\"."
+			Neuroclassifier_handler "Draw"
 		} on error {error_message} {
 			LWDAQ_print $info(handler_text) "ERROR: $error_message"
 		}
@@ -5282,21 +5294,23 @@ proc Neuroplayer_clock {} {
 }
 
 #
-# Neuroexporter_open initializes the Exporter. If we are running with graphics,
-# we raise the Exporter Panel if it exists, or create it if it does not exist.
-# Once an export has started, we can close the export window, so this routine
-# might be re-opening the panel while the Exporter is running. If the Exporter
-# is not Idle, this routine will re-create the window but perform no other
-# initialization. If the Exporter is Idle, the routine will intialize the export
-# start time to the start of the current playback interval.
+# Neuroexporter_open initializes the Neuroexporter. If we are running with
+# graphics, we raise the Neuroexporter Panel if it exists, or create it if it
+# does not exist. Once an export has started, we can close the export window, so
+# this routine might be re-opening the panel while the Neuroexporter is running.
+# If the Neuroexporter is not Idle, this routine will re-create the window but
+# perform no other initialization. If the Neuroexporter is Idle, the routine
+# will intialize the export start time to the start of the current playback
+# interval.
 #
 proc Neuroexporter_open {} {
 	upvar #0 Neuroplayer_info info
 	upvar #0 Neuroplayer_config config
 	global LWDAQ_Info
 
-	# If we are running with graphics and the Exporter panel exists already, the
-	# user just wants it raised up, so raise it, but don't do anything else.
+	# If we are running with graphics and the Neuroexporter panel exists
+	# already, the user just wants it raised up, so raise it, but don't do
+	# anything else.
 	set w $info(export_panel)
 	if {$info(gui) && [winfo exists $w]} {
 		raise $w
@@ -5304,8 +5318,8 @@ proc Neuroexporter_open {} {
 	}
 
 	# We are either creating the panel now, or we are not running in graphics.
-	# If the Exporter is Idle, inititialize by setting the export start time
-	# equal to the start time of the currently-displayed interval.
+	# If the Neuroexporter is Idle, inititialize by setting the export start
+	# time equal to the start time of the currently-displayed interval.
 	if {$info(export_state) == "Idle"} {
 		Neuroexporter_set_start Interval 0
 	}
@@ -5315,10 +5329,10 @@ proc Neuroexporter_open {} {
 		return ""
 	}
 
-	# We are running with graphics and the Exporter panel does not exist, so
-	# create it.
+	# We are running with graphics and the Neuroexporter panel does not exist,
+	# so create it.
 	toplevel $w
-	wm title $w "Exporter Panel for Neuroplayer $info(version)"
+	wm title $w "Neuroexporter for Neuroplayer $info(version)"
 
 	# The controls frame.
 	set f [frame $w.control]
@@ -5433,8 +5447,8 @@ proc Neuroexporter_set_start {where {report 1}} {
 	upvar #0 Neuroplayer_info info
 	upvar #0 Neuroplayer_config config
 
-	# Decide where to write messages. If the Exporter panel is not open, we write
-	# messages to the Neuroplayer text window.
+	# Decide where to write messages. If the Neuroexporter panel is not open, we
+	# write messages to the Neuroplayer text window.
 	if {[winfo exists $info(export_text)]} {
 		set t $info(export_text)
 	} else {
@@ -5484,7 +5498,7 @@ proc Neuroexporter_set_start {where {report 1}} {
 # Neuroplayer_autofill fills the channel select field with the channel number
 # and nominal sample rate of each channel whose status is "Okay". If there are
 # no such channels, we set the field to "*" and print a warning in the
-# Neuroplayer text window and in the Exporter Panel if it is open.
+# Neuroplayer text window and in the Neuroexporter Panel if it is open.
 #
 proc Neuroplayer_autofill {} {
 	upvar #0 Neuroplayer_info info
@@ -5593,8 +5607,8 @@ proc Neuroexporter_edf_setup {} {
 			}
 		}
 
-		# The Tracker settings determine the range and filter of each activity
-		# signal. We can specify the transducer ourselves.
+		# The Neurotracker settings determine the range and filter of each
+		# activity signal. We can specify the transducer ourselves.
 		if {$config(export_activity)} {
 			set id_a "[set id]a"
 			lappend signals $id_a $config(tracker_sample_rate)
@@ -5730,8 +5744,8 @@ proc Neuroexporter_txt_setup {} {
 # Neuroexporter_txt_save takes the header from the TXT Setup Panel or, without
 # graphics, from Neuroplayer_config(export_txt_header). We remove leading and
 # trailing white space and store the result in the same configuration variable.
-# If the header is not empty, the Exporter writes it followed by a newline at
-# the start of each TXT export file.
+# If the header is not empty, the Neuroexporter writes it followed by a newline
+# at the start of each TXT export file.
 #
 proc Neuroexporter_txt_save {{w ""}} {
 	upvar #0 Neuroplayer_info info
@@ -5900,7 +5914,7 @@ proc Neuroexporter_export {{cmd "Start"}} {
 	upvar #0 Neuroplayer_info info
 	upvar #0 Neuroplayer_config config
 
-	# Decide where to write messages. If the Exporter panel is not open, we
+	# Decide where to write messages. If the Neuroexporter panel is not open, we
 	# write messages to the Neuroplayer text window.
 	if {[winfo exists $info(export_text)]} {
 		set t $info(export_text)
@@ -5947,7 +5961,7 @@ proc Neuroexporter_export {{cmd "Start"}} {
 
 		# Refuse to start a second export while the first is in progress.
 		if {$info(export_state) != "Idle"} {
-			LWDAQ_print $t "ERROR: Exporter is not idle,\
+			LWDAQ_print $t "ERROR: Neuroexporter is not idle,\
 				press Abort before starting again."
 			return ""
 		}
@@ -6622,7 +6636,7 @@ proc Neuroexporter_export {{cmd "Start"}} {
 			# powers are all in the range 0 to 255 so we round them in binary
 			# export and write them as single bytes. In the code below, we are
 			# writing the filtered centroid position to disk. If the
-			# filter_divisor in the Tracker Panel is 1, which is the default,
+			# filter_divisor in the Neurotracker is 1, which is the default,
 			# the filtered position will be the same as the original position.
 			if {$config(export_centroid) || $config(export_powers)} {
 				upvar #0 Neuroplayer_info(track_$info(channel_num)) track
@@ -6982,9 +6996,9 @@ proc Neuroexporter_export {{cmd "Start"}} {
 					[Neuroplayer_clock_convert $info(export_end_s)]
 			}
 
-			# Set the Exporter state to Idle and start another export. We post
-			# the export to the queue, so it will begin after that tasks posted
-			# in the lines above.
+			# Set the Neuroexporter state to Idle and start another export. We
+			# post the export to the queue, so it will begin after that tasks
+			# posted in the lines above.
 			set info(export_state) "Idle"
 			LWDAQ_post [list Neuroexporter_export Start]
 			return ""
@@ -8736,7 +8750,7 @@ proc Neuroplayer_play {{command ""}} {
 
 	# We check the processing result for errors, report it, and write it
 	# to the characteristics file if requested. Reprocessing continues even
-	# when the Classifier window is closed.
+	# when the Neuroclassifier window is closed.
 	if {$result != ""} {
 		if {![LWDAQ_is_error_result $result]} {
 			set result "[file tail $config(play_file)] $info(play_time_copy) $result"
@@ -8772,22 +8786,22 @@ proc Neuroplayer_play {{command ""}} {
 		}
 
 		# If the interval processor has returned a valid result and the
-		# Classifier is active, we pass the result to the Classifier for
-		# processing. During ordinary playback, the Classifier identifies
-		# the event type for each channel and executes the event handler
-		# if enabled. During reprocessing, the Classifier updates the
-		# baseline power and metrics of existing library events without
+		# Neuroclassifier is active, we pass the result to the Neuroclassifier
+		# for processing. During ordinary playback, the Neuroclassifier
+		# identifies the event type for each channel and executes the event
+		# handler if enabled. During reprocessing, the Neuroclassifier updates
+		# the baseline power and metrics of existing library events without
 		# classifying the intervals or executing the event handler.
 		#
-		# At the beginning of this execution of Neuroplayer_play, we
-		# recorded in reprocess_step whether we were reprocessing a
-		# library event. In the meantime, the user may have pressed Stop
-		# during a call to LWDAQ_support, in which case the Classifier
-		# will no longer be in the Reprocess state. If we were to pass
-		# the result to the Classifier now, it would treat the interval
-		# as one of ordinary playback and could execute the event handler.
-		# We therefore proceed only if this step began as ordinary
-		# playback or if reprocessing is still in progress.
+		# At the beginning of this execution of Neuroplayer_play, we recorded in
+		# reprocess_step whether we were reprocessing a library event. In the
+		# meantime, the user may have pressed Stop during a call to
+		# LWDAQ_support, in which case the Neuroclassifier will no longer be in
+		# the Reprocess state. If we were to pass the result to the
+		# Neuroclassifier now, it would treat the interval as one of ordinary
+		# playback and could execute the event handler. We therefore proceed
+		# only if this step began as ordinary playback or if reprocessing is
+		# still in progress.
 		if {![LWDAQ_is_error_result $result] \
 				&& [Neuroclassifier_active] \
 				&& (!$reprocess_step || ($info(classifier_state) == "Reprocess"))} {
