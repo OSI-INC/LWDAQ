@@ -31,9 +31,9 @@
 #
 proc LWDAQ_utils_init {} {
 	upvar #0 LWDAQ_Info info
-	set info(quit) 0
-	set info(queue_run) 0
-	set info(queue_ms) 5
+	set info(quit) "0"
+	set info(queue_run) "0"
+	set info(queue_ms) "1"
 	set info(queue_events) [list]
 	set info(current_event) "Stopped"
 	
@@ -44,37 +44,37 @@ proc LWDAQ_utils_init {} {
 	set info(scheduler_log) "none"
 	set info(scheduler_format) {%d-%b-%Y %H:%M:%S}
 	
-	set info(reset) 0
+	set info(reset) "0"
 
 	set info(vwait_var_names) [list]
-	set info(max_vwait_names) 100
-	set info(update_ms) 10
-	set info(support_ms) 500
+	set info(max_vwait_names) "100"
+	set info(update_ms) "10"
+	set info(support_ms) "500"
 	
-	set info(tcp_timeout_ms) 5000
-	set info(close_delay_ms) 5
-	set info(lazy_flush) 1
+	set info(tcp_timeout_ms) "5000"
+	set info(close_delay_ms) "5"
+	set info(lazy_flush) "1"
 	set info(open_sockets) [list]
-	set info(blocking_sockets) 0
-	set info(daq_wait_ms) 1000
+	set info(blocking_sockets) "0"
+	set info(daq_wait_ms) "1000"
 	
-	set info(basic_client_port) 1090
-	set info(basic_server_port) 1090
+	set info(basic_client_port) "1090"
+	set info(basic_server_port) "1090"
 	set info(default_basic_addr) "0.0.0.0"
 	
-	set info(lwdaq_client_port) 90
+	set info(lwdaq_client_port) "90"
 	set info(default_lwdaq_addr) "10.0.0.37"
 	set info(lwdaq_close_string) "\x04"
 
 	set info(daq_truncate) "1"
 	set info(ndf_prefix) " ndf"
-	set info(ndf_header_size) 100
-	set info(ndf_string_length_addr) 12
-	set info(ndf_min_data_size) 100000
-	set info(ndf_string_size) 10000
-	set info(ndf_record_size) 4
+	set info(ndf_header_size) "100"
+	set info(ndf_string_length_addr) "12"
+	set info(ndf_min_data_size) "100000"
+	set info(ndf_string_size) "10000"
+	set info(ndf_record_size) "4"
 	
-	set info(lwdaq_long_string_capacity) 300000
+	set info(lwdaq_long_string_capacity) "300000"
 	
 	set info(debug_log) "debug_log.txt"
 }
@@ -659,8 +659,15 @@ proc LWDAQ_queue_start {} {
 }
 
 #
-# LWDAQ_queue_step takes the first event out of the event queue deletes it,
-# executes it, and posts itself to execute again after a delay of queue_ms.
+# LWDAQ_queue_step takes the first event out of the LWDAQ event queue and
+# executes it at the global scope. After that, it runs Tcl's "update" procedure
+# to make sure that all pending background tasks are performed. Once these tasks
+# are done, it schedules itself to run again in queue_ms milliseconds. The
+# "update" completes pending work before scheduling the next queue event. Then
+# we use "after" to schedule the next queue event, which gives the enclosing
+# event loops an opportunity to regain control before the next queue event
+# becomes eligible for execution.
+# 
 #
 proc LWDAQ_queue_step {} {
 	global LWDAQ_Info
@@ -691,6 +698,7 @@ proc LWDAQ_queue_step {} {
 	# Schedule the next step and return to the Tcl event loop, or stop and
 	# set the current event to the reserved word Stop.
 	if {$LWDAQ_Info(queue_run)} {
+		update
 		after $LWDAQ_Info(queue_ms) LWDAQ_queue_step
 	} {
 		set LWDAQ_Info(current_event) "Stop"
