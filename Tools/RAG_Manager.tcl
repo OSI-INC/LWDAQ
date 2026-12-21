@@ -31,7 +31,7 @@ proc RAG_Manager_init {} {
 #
 # Set up the RAG Manager in the LWDAQ tool system.
 #
-	LWDAQ_tool_init "RAG_Manager" "8.8"
+	LWDAQ_tool_init "RAG_Manager" "8.9"
 	if {[winfo exists $info(window)]} {return ""}
 #
 # Set the default directory root for the RAG library and initialize file names.
@@ -103,20 +103,23 @@ https://www.opensourceinstruments.com/Chat/Manual.html
 	set config(high_rel_thr) "0.55"
 	set config(mid_rel_thr) "0.30"
 	set config(high_rel_model) "gpt-5.6-luna"
-	set config(mid_rel_model) "gpt-5.6-luna"
-	set config(low_rel_model) "gpt-5.6-luna"
 	set config(high_rel_words) "80000"
-	set config(mid_rel_words) "40000"
-	set config(low_rel_words) "0"
 	set config(high_rel_chat_words) "3000"
+	set config(high_rel_effort) "medium"
+	set config(mid_rel_model) "gpt-5.6-luna"
+	set config(mid_rel_words) "40000"
 	set config(mid_rel_chat_words) "3000"
+	set config(mid_rel_effort) "medium"
+	set config(low_rel_model) "gpt-5.6-luna"
+	set config(low_rel_words) "0"
 	set config(low_rel_chat_words) "3000"
+	set config(low_rel_effort) "none"
 	set config(max_question_words) "1000"
 	set config(embed_model) "text-embedding-3-small"
 	set config(summarize_model) "gpt-5.4-mini"
 	set config(completion_endpoint) "https://api.openai.com/v1/chat/completions"
 	set config(embedding_endpoint) "https://api.openai.com/v1/embeddings"
-	set config(question_lookback) "6"
+	set config(question_lookback) "0"
 #
 # Behavior of the chat handler.
 #
@@ -2578,22 +2581,21 @@ proc RAG_Manager_retrieve {} {
 	while {1} {
 		set retrieval [RAG_Manager_relevant_chunks $combined $api_key]
 		set rel [lindex $retrieval 1]
-		RAG_Manager_print "Question+$lookback relevance=$rel."
-		if {$rel < $config(high_rel_thr)} {
-			if {[llength $question_history] > $lookback} {
+		if {$rel >= $config(high_rel_thr)} {
+			RAG_Manager_print "Question+$lookback\
+				relevance=$rel >= high_rel_thr=$config(high_rel_thr)."
+			break
+		} elseif {([llength $question_history] > 0) \
+			&& ($lookback < $config(question_lookback))} {
 				RAG_Manager_print "Question+$lookback relevance=$rel\
 					< high_rel_thr=$config(high_rel_thr),\
 					extending question with lookback."
 				set combined "[lindex $question_history 0] $combined"
 				set question_history [lreplace $question_history 0 0]
 				incr lookback
-				if {$lookback > $config(question_lookback)} {
-					break
-				}
-			} else {
-				break		
-			}
 		} else {
+			RAG_Manager_print "Question+$lookback\
+				relevance=$rel < high_rel_thr=$config(high_rel_thr)."
 			break
 		}
 	}
@@ -2687,30 +2689,31 @@ proc RAG_Manager_retrieve {} {
 #
 # RAG_Manager_get_answer submits a list of chunks and a question to the chat
 # completion end point and returns the answer it obtains. It takes as in put
-# five parameters: the completion model name, the assistant prompt, the
-# documentation and chat history content, the question, and an api key location.
-# It returns the entire result from the end point, as a json record, and leaves
-# it to the calling procedure to extract the answer. In order to help us debug
-# our chatbot's presentation of answers, the get-answer procedure examines the
-# diag_answer string, and if this string is not empty, the procedure returns its
-# contents instead of fetching an answer from the completion endpoint. The
-# diagnostic answer passes through the formatting of the manager and chatbot.
-# The RAG Manager's configuration panel allows us to edit the diagnostic string.
-# The get-answer routine combines its supporting documentation into a single
-# json string, which it writes to disk using a random file name. To connect to
-# the endpoint, the routine uses the command-line "curl" utility, telling the
-# utility to read the contents of the post command from the json file. By this
-# means, we do not pass on the commmand line thousands of tokens of
-# documentation, nor do we risk some character in the documentation upsetting
-# the parsing of the curl command line.
+# five parameters: the completion model name, reasoning effort, the assistant
+# prompt, the documentation and chat history content, the question, and an api
+# key location. It returns the entire result from the end point, as a json
+# record, and leaves it to the calling procedure to extract the answer. In order
+# to help us debug our chatbot's presentation of answers, the get-answer
+# procedure examines the diag_answer string, and if this string is not empty,
+# the procedure returns its contents instead of fetching an answer from the
+# completion endpoint. The diagnostic answer passes through the formatting of
+# the manager and chatbot. The RAG Manager's configuration panel allows us to
+# edit the diagnostic string. The get-answer routine combines its supporting
+# documentation into a single json string, which it writes to disk using a
+# random file name. To connect to the endpoint, the routine uses the
+# command-line "curl" utility, telling the utility to read the contents of the
+# post command from the json file. By this means, we do not pass on the commmand
+# line thousands of tokens of documentation, nor do we risk some character in
+# the documentation upsetting the parsing of the curl command line.
 #
-proc RAG_Manager_get_answer {model prompt contents question api_key} {
+proc RAG_Manager_get_answer {model effort prompt contents question api_key} {
 	upvar #0 RAG_Manager_info info
 	upvar #0 RAG_Manager_config config
 	
 	set prompt [RAG_Manager_json_format $prompt]
  	set json_body "\{\n\
 		\"model\": \"$model\",\n\
+		\"reasoning_effort\": \"$effort\",\n\
 		\"messages\": \[\n"
 	append json_body "    \{ \"role\": \"system\", \"content\": \"$prompt\" \},\n"
 	foreach content $contents {
@@ -2840,16 +2843,19 @@ proc RAG_Manager_submit {} {
 	if {$r >= $config(high_rel_thr)} {
 		set model $config(high_rel_model)
 		set prompt [string trim $config(high_rel_prompt)]
+		set effort $config(high_rel_effort)
 		RAG_Manager_print "High-relevance question, relevance=$r,\
 			use $model and high-relevance completion prompt." brown
 	} elseif {$r >= $config(mid_rel_thr)} {
-		set prompt [string trim $config(mid_rel_prompt)]
 		set model $config(mid_rel_model)
+		set prompt [string trim $config(mid_rel_prompt)]
+		set effort $config(mid_rel_effort)
 		RAG_Manager_print "Mid-relevance question, relevance=$r,\
 			use $model and mid-relevance completion prompt." brown
 	} else {
 		set model $config(low_rel_model)
 		set prompt [string trim $config(low_rel_prompt)]
+		set effort $config(low_rel_effort)
 		RAG_Manager_print "Low-relevance question, relevance=$r,\
 		 	use $model and low-relevance completion prompt." brown
 	}
@@ -2872,11 +2878,13 @@ proc RAG_Manager_submit {} {
 	}
 	set size [expr $size + [string length $question]]
 	set words [expr $size / $info(word_size)]
-	RAG_Manager_print "Submitting $words words to $model for completion."
+	RAG_Manager_print "Submitting $words words to $model with\
+		effort $effort for completion."
 	append info(chat) "Question: [string trim $question]\n"
 	set start_ms [clock milliseconds]
 	set info(result) [RAG_Manager_get_answer \
 		 $model \
+		 $effort \
 		 $prompt \
 		 $info(contents) \
 		 $question \
