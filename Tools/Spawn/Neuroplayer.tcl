@@ -3659,7 +3659,9 @@ proc Neuroclassifier_processing {characteristics} {
 	}
 
 	# Look up each channel's interval in the reference library and process, classify
-	# and handle as needed.
+	# and handle as needed. Load the library on the first nearest-neighbor
+	# classification and reuse it for the remaining channels in this interval.
+	set library_loaded 0
 	foreach idc $idcs {
 		set event ""
 		set closest ""
@@ -3671,16 +3673,17 @@ proc Neuroclassifier_processing {characteristics} {
 
 			# Reprocessing preserves the archive, time, channel, and assigned
 			# type. A newly added event becomes Unknown when we obtain its
-			# baseline power and metrics.
+			# baseline power and metrics. When replacing ane event, we keep each
+			# event on one line in the display and saved library.
 			set type_index [expr $info(sii)+$info(cto)]
 			set added [expr {[lindex $event $type_index] == "Added"}]
 			if {$added || $reprocessing} {
 				set event [concat [lrange $event 0 $type_index] \
 					[lrange $idc $info(cbo) end]]
 				if {$added} {lset event $type_index Unknown}
-				# Keep each event on one line in the display and saved library.
 				regsub -all {\r\n?|\n} $event " " event
 				lset info(classifier_events) $index $event
+				set library_loaded 0
 				Neuroclassifier_display_event $index
 			}
 			Neuroclassifier_highlight $index $info(classifier_se_color)
@@ -3730,11 +3733,14 @@ proc Neuroclassifier_processing {characteristics} {
 				if {[lindex $idc [expr $info(cbo)+1]] == 0.0} {
 					set type "Loss"
 				} else {
-				# If the event is not a loss, we are going to perform classification
-				# using the library.
-					set closest [Neuroclassifier_classify \
-						[lrange $idc [expr $info(cbo)+1] end] \
-						[Neuroclassifier_enabled_events]]
+					set metrics [lrange $idc [expr $info(cbo)+1] end]
+					if {!$library_loaded} {
+						set closest [Neuroclassifier_classify $metrics \
+							[Neuroclassifier_enabled_events]]
+						if {$closest != ""} {set library_loaded 1}
+					} else {
+						set closest [Neuroclassifier_classify $metrics]
+					}
 
 					# A non-empty string for closest means a nearest match
 					# was found. Otherwise the matching failed, perhaps because
@@ -3785,7 +3791,10 @@ proc Neuroclassifier_processing {characteristics} {
 		# arrays of the Neuroplayer. We also provide support for a TC/PIP
 		# socket whose name will be stored in sock. In the event of an error
 		# we close this socket, so that the handler script does not have to
-		# worry about sockets being left open.
+		# worry about sockets being left open. If the handler modifies the event
+		# library, changes the selection of classification metrics, or loads
+		# another library into the nearest-neighbor engine, it must set
+		# library_loaded to zero.
 		if {$info(enable_handler) && ($info(handler_script) != "")} {
 			set sock "sock0"
 			set action "Handle"
