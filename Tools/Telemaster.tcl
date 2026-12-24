@@ -5,7 +5,7 @@
 # The Telemaster controls and configures telemetry sensors equipped with
 # crystal radio receivers, such as the A3054 Intraperitoneal Transmitter (IPT).
 #
-# This program is free software: you can redistribute it and/or modify it under
+# This program is free software: you can redistrixbute it and/or modify it under
 # the terms of the GNU General Public License as published by the Free Software
 # Foundation, either version 3 of the License, or (at your option) any later
 # version.
@@ -26,7 +26,7 @@ proc Telemaster_init {} {
 	upvar #0 Telemaster_config config
 	global LWDAQ_Info LWDAQ_Driver
 	
-	LWDAQ_tool_init "Telemaster" "1.13"
+	LWDAQ_tool_init "Telemaster" "1.14"
 	if {[winfo exists $info(window)]} {return ""}
 	
 	# Communication parameters.
@@ -34,13 +34,12 @@ proc Telemaster_init {} {
 	set config(driver_socket) "8"
 	set config(mux_socket) "1"
 	set config(default_id) "AA55"
-	set config(multicast_id) "FFFF"
+	set info(multicast_id) "FFFF"
 	
 	# Device parameters.
 	set info(runtime_tick_s) "512"
 	set info(s_per_hr) "3600"
 	set info(hr_per_day) "24"
-	set info(disabling_shift) "7"
 
 	# Command transmission parameters.
 	set config(initiate_delay) "0.005"
@@ -105,15 +104,36 @@ proc Telemaster_init {} {
 	set config(aux_show) "0"
 	set config(aux_color) "orange"
 	set info(time_format) {%d-%b-%Y %H:%M:%S}
+	
+	# Colors.
+	set info(calibrator_color) "red"
+	set info(reboot_color) "brown"
+	set info(flash_color) "orange"
+	set info(zon_color) "green"
+	set info(zoff_color) "black"
+	set info(query_color) "black"
+	set info(configurator_color) "black"
 
-	# Programming panel controls.
-	set config(config_id) "FFFF"
+	# Configurator panel controls.
+	set info(config_id) $info(multicast_id)
+	set info(config_ver) "0"
 	set config(config_file) "~/Desktop/Config.txt"
 	set info(nvm_pagelen) "16"
 	set info(config_seglen) $info(nvm_pagelen)
-	set config(config_addr) "0x0100"
-	set info(config_ew) $info(window).progew
-	set info(config_text) $info(config_ew).text
+	set info(config_ew) $info(window).configew
+	
+	# Calibrator panel controls
+	set info(calibrator_keyfile) [file join \
+		[file dirname $info(settings_file_name)] \
+		Telemaster_Enable_Calibrator.txt]
+	set info(calib_id) $config(default_id)
+	set config(calib_file) "~/Desktop/Calib.txt"
+	set info(calib_addr) "0x0000"
+	set info(calib_ew) $info(window).calibew
+	
+	# Device-specifigy configuration constants.
+	set info(A3054_disabling_shift) "7"
+	set info(A3054_config_addr) "0x0100"
 	
 	if {[file exists $info(settings_file_name)]} {
 		uplevel #0 [list source $info(settings_file_name)]
@@ -169,7 +189,7 @@ proc Telemaster_transmit {id commands} {
 	# and returns two decimal numbers giving the decimal values of the two bytes
 	# that make up either the specific identifier or the wild card identifier.
 	set id [string trim $id]
-	if {$id == "*"} {set id $config(multicast_id)}
+	if {$id == "*"} {set id $info(multicast_id)}
 	if {[regexp {([0-9A-Fa-f]{2})([0-9A-Fa-f]{2})} $id match b1 b2]} {
 		set commands "[expr 0x$b1] [expr 0x$b2] $commands"
 	} else {
@@ -386,7 +406,7 @@ proc Telemaster_identify {} {
 	Telemaster_print "Sending identification command."
 
 	# Transmit commands to multicast address.
-	Telemaster_transmit $config(multicast_id) $commands
+	Telemaster_transmit $info(multicast_id) $commands
 	
 	# Set state variable.
 	set info(state) "Idle"
@@ -749,19 +769,20 @@ proc Telemaster_draw_list {} {
 		set info(dev$n\_state) $ff.id
 		LWDAQ_set_bg $info(dev$n\_state) $config(toff_color)
 		
-		foreach {a c} {Reboot red \
-				Flash orange \
-				Zon green \
-				Zoff black \
-				Query black \
-				Configurator black} {
+		foreach {a} {Reboot Flash Zon Zoff Query Configurator} {
 			set b [string tolower $a]
-			button $ff.$b -text $a -padx $padx -fg $c -command \
+			button $ff.$b -text $a -padx $padx -fg $info($b\_color) -command \
 				[list LWDAQ_post "Telemaster_$b $n" front]
 			pack $ff.$b -side left -expand 1
 		}
 
-		foreach {a c} { version 3 days 8} {
+		foreach {a c} {version 3} {
+			label $ff.l$a -text "$a\:" -fg $config(label_color)
+			entry $ff.$a -textvariable Telemaster_info(dev$n\_$a) -width $c
+			pack $ff.l$a $ff.$a -side left -expand 1
+		}
+
+		foreach {a c} {days 6} {
 			label $ff.l$a -text "$a\:" -fg $config(label_color)
 			label $ff.$a -textvariable Telemaster_info(dev$n\_$a) -width $c
 			pack $ff.l$a $ff.$a -side left -expand 1
@@ -1004,46 +1025,10 @@ proc Telemaster_refresh_list {{fn ""}} {
 }
 
 #
-# Telemaster_cpdefaults defines the default values for a configuration of an 
-# A3054 IPT. Execute this procedure before opening theconfigurator.
-#
-proc Telemaster_cpdefaults {} {
-	upvar #0 Telemaster_config config
-	upvar #0 Telemaster_info info
-	
-	if {[info exists config(cp_initialized)]} {return}
-	set config(cp_initialized) "1"
-	set config(cp_coupling) "DC"
-	set config(cp_base) "16"
-	set config(cp_impedance) "Off"
-	set config(cp_imp_initial) "0"
-	set config(cp_temperature_channel) "8"
-	set config(cp_temperature_rate) "Off"
-	set config(cp_temperature_measure) "8"
-	set config(cp_nvm_channel) "2"
-	set config(cp_nvm_rate) "Off"
-	set config(cp_nvm_address) "0"
-	foreach {i channel} "1 1 2 2 3 3 4 4" {
-		set config(cp_x${i}_channel) $channel
-		set config(cp_x${i}_rate) "64"
-	}
-	set config(cp_acc_x_channel) "5"
-	set config(cp_acc_y_channel) "6"
-	set config(cp_acc_z_channel) "7"
-	set config(cp_acc_rate) "Off"
-	set config(cp_acc_mode) "Sleep"
-	set config(cp_acc_range) "2g"
-	set config(cp_acc_odr) "800"
-	set config(cp_acc_osr) "0"
-	set config(cp_acc_filter) "0.45-ODR"
-	set config(cp_acc_source) "Filter"
-}
-
-#
-# Telemaster_cpmenu uses Tk's native menu widget to create a menu button in 
+# Telemaster_menu uses Tk's native menu widget to create a menu button in 
 # a parent window.
 #
-proc Telemaster_cpmenu {parent name label variable choices} {
+proc Telemaster_menu {parent name label variable choices} {
 	upvar #0 Telemaster_config config
 	upvar #0 Telemaster_info info
 
@@ -1063,9 +1048,9 @@ proc Telemaster_cpmenu {parent name label variable choices} {
 }
 
 #
-# Telemaster_cpentry creates an entry box in a parent widget.
+# Telemaster_entry creates an entry box in a parent widget.
 #
-proc Telemaster_cpentry {parent name label variable {width 9}} {
+proc Telemaster_entry {parent name label variable {width 9}} {
  	upvar #0 Telemaster_config config
 	upvar #0 Telemaster_info info
 
@@ -1078,22 +1063,60 @@ proc Telemaster_cpentry {parent name label variable {width 9}} {
 }
 
 #
-# Telemaster_configpane creates the configuration editing panel that goes in the
-# larger configurator panel.
+# Telemaster_A3054_defaults defines the default values for a configuration of an 
+# A3054 IPT. Execute this procedure before opening the configurator.
 #
-proc Telemaster_configpane {f} {
+proc Telemaster_A3054_defaults {} {
 	upvar #0 Telemaster_config config
 	upvar #0 Telemaster_info info
 	
-	Telemaster_cpdefaults
+	if {[info exists info(A3054_initialized)]} {return}
+	set info(A3054_initialized) "1"
+	set info(A3054_coupling) "DC"
+	set info(A3054_base) "16"
+	set info(A3054_impedance) "Off"
+	set info(A3054_imp_initial) "0"
+	set info(A3054_temperature_channel) "8"
+	set info(A3054_temperature_rate) "Off"
+	set info(A3054_temperature_measure) "8"
+	set info(A3054_nvm_channel) "2"
+	set info(A3054_nvm_rate) "Off"
+	set info(A3054_nvm_address) "0"
+	foreach {i channel} "1 1 2 2 3 3 4 4" {
+		set info(A3054_x${i}_channel) $channel
+		set info(A3054_x${i}_rate) "64"
+	}
+	set info(A3054_acc_x_channel) "5"
+	set info(A3054_acc_y_channel) "6"
+	set info(A3054_acc_z_channel) "7"
+	set info(A3054_acc_rate) "Off"
+	set info(A3054_acc_mode) "Sleep"
+	set info(A3054_acc_range) "2g"
+	set info(A3054_acc_odr) "800"
+	set info(A3054_acc_osr) "0"
+	set info(A3054_acc_filter) "0.45-ODR"
+	set info(A3054_acc_source) "Filter"
+}
+
+#
+# Telemaster_A3054_panel creates the configuration editing panel that goes in the
+# larger configurator panel for the configuration of A3045 devices.
+#
+proc Telemaster_A3054_panel {f} {
+	upvar #0 Telemaster_config config
+	upvar #0 Telemaster_info info
+	
+	Telemaster_A3054_defaults
+	
 	foreach w [winfo children $f] {destroy $w}
 	set left [frame $f.left]
 	set right [frame $f.right]
 	pack $left $right -side left -anchor n -padx 5
+	
 	set a [labelframe $left.analog -text "Analog inputs"]
 	pack $a -fill x
-	Telemaster_cpmenu $a coupling "Coupling" \
-		Telemaster_config(cp_coupling) "AC DC"
+	Telemaster_menu $a coupling "Coupling" \
+		Telemaster_info(A3054_coupling) "AC DC"
 	set t [frame $a.table]
 	pack $t -fill x
 	foreach {c title} {0 Input 1 Channel 2 SPS} {
@@ -1102,71 +1125,75 @@ proc Telemaster_configpane {f} {
 	foreach i {1 2 3 4} {
 		grid [label $t.l$i -text X$i] -row $i -column 0
 		grid [entry $t.e$i -width 6 -textvariable \
-			Telemaster_config(cp_x${i}_channel)] \
+			Telemaster_info(A3054_x${i}_channel)] \
 			-row $i -column 1
 		set m [menubutton $t.m$i -width 7 -relief raised -indicatoron 1 \
-			-textvariable Telemaster_config(cp_x${i}_rate)]
+			-textvariable Telemaster_info(A3054_x${i}_rate)]
 		menu $m.menu -tearoff 0
 		$m configure -menu $m.menu
 		foreach v {Off 64 128 256 512 1024} {
 			$m.menu add radiobutton -label $v -value $v \
-				-variable Telemaster_config(cp_x${i}_rate)
+				-variable Telemaster_info(A3054_x${i}_rate)
 		}
 		grid $m -row $i -column 2
 	}
-	set a [labelframe $left.imp -text {Impedance measurement}]
-	pack $a -fill x
-	Telemaster_cpmenu $a period "Interval (s)" Telemaster_config(cp_impedance) \
-		"Off 1024 2048 4096 8192 16384 32768 65536 131072"
-	pack [checkbutton $a.initial -text "Initial measurement" \
-		-variable Telemaster_config(cp_imp_initial)] -anchor w
+	
 	set a [labelframe $left.temperature -text "Temperature"]
 	pack $a -fill x
-	Telemaster_cpentry $a tc "Temperature channel" \
-		Telemaster_config(cp_temperature_channel)
-	Telemaster_cpmenu $a tr "Temperature SPS" \
-		Telemaster_config(cp_temperature_rate) "Off 32"
-	Telemaster_cpentry $a tm "Measure x 250 ms" \
-		Telemaster_config(cp_temperature_measure)
+	Telemaster_entry $a tc "Temperature channel" \
+		Telemaster_info(A3054_temperature_channel)
+	Telemaster_menu $a tr "Temperature SPS" \
+		Telemaster_info(A3054_temperature_rate) "Off 32"
+	Telemaster_entry $a tm "Measure x 250 ms" \
+		Telemaster_info(A3054_temperature_measure)
+
+	set a [labelframe $left.imp -text {Impedance measurement}]
+	pack $a -fill x
+	Telemaster_menu $a period "Interval (s)" Telemaster_info(A3054_impedance) \
+		"Off 1024 2048 4096 8192 16384 32768 65536 131072"
+	pack [checkbutton $a.initial -text "Initial measurement" \
+		-variable Telemaster_info(A3054_imp_initial)] -anchor w		
+		
 	set a [labelframe $right.acc -text "BMA400 accelerometer"]
 	pack $a -fill x
-	Telemaster_cpmenu $a mode "Power mode" \
-		Telemaster_config(cp_acc_mode) "Sleep Low-Power Normal"
-	Telemaster_cpmenu $a range {Dynamic range} \
-		Telemaster_config(cp_acc_range) "2g 4g 8g 16g"
-	Telemaster_cpmenu $a rate "Transmit Rate (SPS)" \
-		Telemaster_config(cp_acc_rate) "Off 32 64 128 256 512"
-	Telemaster_cpmenu $a odr {Normal-mode ODR (Hz)} \
-		Telemaster_config(cp_acc_odr) "12.5 25 50 100 200 400 800"
-	Telemaster_cpmenu $a osr "Oversampling (0-3)" \
-		Telemaster_config(cp_acc_osr) "0 1 2 3"
-	Telemaster_cpmenu $a filter "Filter Corner" \
-		Telemaster_config(cp_acc_filter) "0.45-ODR 0.24-ODR"
-	Telemaster_cpmenu $a source "Output Data Source" \
-		Telemaster_config(cp_acc_source) \
+	Telemaster_menu $a mode "Power mode" \
+		Telemaster_info(A3054_acc_mode) "Sleep Low-Power Normal"
+	Telemaster_menu $a range {Dynamic range} \
+		Telemaster_info(A3054_acc_range) "2g 4g 8g 16g"
+	Telemaster_menu $a rate "Transmit Rate (SPS)" \
+		Telemaster_info(A3054_acc_rate) "Off 32 64 128 256 512"
+	Telemaster_menu $a odr {Normal-mode ODR (Hz)} \
+		Telemaster_info(A3054_acc_odr) "12.5 25 50 100 200 400 800"
+	Telemaster_menu $a osr "Oversampling (0-3)" \
+		Telemaster_info(A3054_acc_osr) "0 1 2 3"
+	Telemaster_menu $a filter "Filter Corner" \
+		Telemaster_info(A3054_acc_filter) "0.45-ODR 0.24-ODR"
+	Telemaster_menu $a source "Output Data Source" \
+		Telemaster_info(A3054_acc_source) \
 		"Filter 100-Hz 100-Hz+1-Hz"
 	foreach axis {x y z} {
-		Telemaster_cpentry $a $axis \
+		Telemaster_entry $a $axis \
 			"[string toupper $axis] channel (0=off)" \
-			Telemaster_config(cp_acc_${axis}_channel)
+			Telemaster_info(A3054_acc_${axis}_channel)
 	}
+
 	set a [labelframe $right.nvm -text {NVM}]
 	pack $a -fill x
-	Telemaster_cpentry $a nc {NVM channel} \
-		Telemaster_config(cp_nvm_channel)
-	Telemaster_cpmenu $a nr {NVM SPS} \
-		Telemaster_config(cp_nvm_rate) {Off 1024}
-	Telemaster_cpentry $a na {NVM start address} \
-		Telemaster_config(cp_nvm_address)
+	Telemaster_entry $a nc {NVM channel} \
+		Telemaster_info(A3054_nvm_channel)
+	Telemaster_menu $a nr {NVM SPS} \
+		Telemaster_info(A3054_nvm_rate) {Off 1024}
+	Telemaster_entry $a na {NVM start address} \
+		Telemaster_info(A3054_nvm_address)
 		
 	return ""
 }
 
 #
-# Telemaster_cpbyte checks that argument "s" is a decimal, unsigned value in the
+# Telemaster_byte_test checks that argument "s" is a decimal, unsigned value in the
 # specified range, which is byte by default.
 #
-proc Telemaster_cpbyte {s label {lo 0} {hi 255}} {
+proc Telemaster_byte_test {s label {lo 0} {hi 255}} {
 	upvar #0 Telemaster_config config
 	upvar #0 Telemaster_info info
 	
@@ -1181,26 +1208,10 @@ proc Telemaster_cpbyte {s label {lo 0} {hi 255}} {
 }
 
 #
-# Telemaster_cphex checks that a string is hexadecimal.
-#
-proc Telemaster_cphex {s label digits} {
-	upvar #0 Telemaster_config config
-	upvar #0 Telemaster_info info
-	
-	set s [string toupper [string trim $s]]
-	regsub {^0X} $s {} s
-	if {[string length $s] != $digits || ![regexp {^[0-9A-F]+$} $s]} {
-		error "$label must be $digits hexadecimal digits"
-	}
-	scan $s %x v
-	return $v
-}
-
-#
-# Telemaster_cpaddress checks that a string is a numeric address. The address
+# Telemaster_addr_test checks that a string is a numeric address. The address
 # can be decimal or 0x-prefixed hex.
 #
-proc Telemaster_cpaddress {s label} {
+proc Telemaster_addr_test {s label} {
 	upvar #0 Telemaster_config config
 	upvar #0 Telemaster_info info
 	
@@ -1214,9 +1225,9 @@ proc Telemaster_cpaddress {s label} {
 }
 
 #
-# Telemaster_cprate checks to see if a telemetry transmission rate is valid.
+# Telemaster_rate_test checks to see if a telemetry transmission rate is valid.
 #
-proc Telemaster_cprate {s} {
+proc Telemaster_rate_test {s} {
  	upvar #0 Telemaster_config config
 	upvar #0 Telemaster_info info
 	
@@ -1228,11 +1239,11 @@ proc Telemaster_cprate {s} {
 }
 
 #
-# Telemaster_cpperiod checks that a transmit sample rate is an integral
+# Telemaster_period_test checks that a transmit sample rate is an integral
 # submultiple of 1024 SPS. Base period is 1024 / maximum enabled rate. Channel
 # period is maximum rate / channel rate. Zero disables a channel.
 #
-proc Telemaster_cpperiod {rate maxrate} {
+proc Telemaster_period_test {rate maxrate} {
 	upvar #0 Telemaster_config config
 	upvar #0 Telemaster_info info
 	
@@ -1241,11 +1252,11 @@ proc Telemaster_cpperiod {rate maxrate} {
 }
 
 #
-# Telemaster_cpconfiguration combines the configuration values in the cp_*
+# Telemaster_A3054_config combines the configuration values in the A3054_*
 # parameters into a string of lines with byte values followed by comments. This
 # string is ready for the configure device command.
 #
-proc Telemaster_cpconfiguration {} {
+proc Telemaster_A3054_config {} {
 	upvar #0 Telemaster_config config
 	upvar #0 Telemaster_info info
 	
@@ -1253,83 +1264,84 @@ proc Telemaster_cpconfiguration {} {
 	lset b 0 0x56
 	lset b 1 0x78
 	lset b 9 1
-	lset b 11 [expr {$config(cp_coupling) eq "DC" ? 1 : 0}]
+	lset b 11 [expr {$info(A3054_coupling) eq "DC" ? 1 : 0}]
 	set rates {}
 	foreach i {1 2 3 4} {
-		set rate($i) [Telemaster_cprate $config(cp_x${i}_rate)]
+		set rate($i) [Telemaster_rate_test $info(A3054_x${i}_rate)]
 		if {$rate($i) > 0} {lappend rates $rate($i)}
-		set ch($i) [Telemaster_cpbyte $config(cp_x${i}_channel) "X$i channel"]
+		set ch($i) [Telemaster_byte_test $info(A3054_x${i}_channel) "X$i channel"]
 		if {$rate($i) == 0} {
-			# A shift of seven disables acquisition.
-			set shift $info(disabling_shift)
+			set shift $info(A3054_disabling_shift)
 		} else {
 			set shift 0
 			for {set r $rate($i)} {$r > 64} {set r [expr {$r/2}]} {incr shift}
 		}
 		lset b [expr {11+$i}] $shift
 	}
-	set accrate [Telemaster_cprate $config(cp_acc_rate)]
+	set accrate [Telemaster_rate_test $info(A3054_acc_rate)]
 	set axischannels {}
 	foreach axis {x y z} {
-		lappend axischannels [Telemaster_cpbyte \
-			$config(cp_acc_${axis}_channel) "Accelerometer $axis channel"]
+		lappend axischannels [Telemaster_byte_test \
+			$info(A3054_acc_${axis}_channel) "Accelerometer $axis channel"]
 	}
 	if {$accrate > 0 && [llength [lsearch -all -not -exact $axischannels 0]] > 0} {
 		lappend rates $accrate
 	}
-	set trate [Telemaster_cprate $config(cp_temperature_rate)]
-	set nrate [Telemaster_cprate $config(cp_nvm_rate)]
-	set tc [Telemaster_cpbyte $config(cp_temperature_channel) {Temperature channel}]
-	set nc [Telemaster_cpbyte $config(cp_nvm_channel) {NVM channel}]
+	set trate [Telemaster_rate_test $info(A3054_temperature_rate)]
+	set nrate [Telemaster_rate_test $info(A3054_nvm_rate)]
+	set tc [Telemaster_byte_test $info(A3054_temperature_channel) {Temperature channel}]
+	set nc [Telemaster_byte_test $info(A3054_nvm_channel) {NVM channel}]
 	if {$trate > 0} {lappend rates $trate}
 	if {$nrate > 0} {lappend rates $nrate}
 	if {[llength $rates] == 0} {set rates {32}}
 	set maxrate [tcl::mathfunc::max {*}$rates]
 	set base [expr {1024 / $maxrate}]
 	lset b 10 $base
-	set config(cp_base) $base
+	set info(A3054_base) $base
 	foreach i {1 2 3 4} {
 		set offset [expr {16+3*($i-1)}]
 		lset b $offset $ch($i)
-		lset b [expr {$offset+1}] [Telemaster_cpperiod $rate($i) $maxrate]
+		lset b [expr {$offset+1}] [Telemaster_period_test $rate($i) $maxrate]
 		lset b [expr {$offset+2}] 1
 	}
 	set mask 128
-	if {$config(cp_impedance) ne "Off"} {
+	if {$info(A3054_impedance) ne "Off"} {
 		set n [lsearch -exact {1024 2048 4096 8192 16384 32768 65536 131072} \
-			$config(cp_impedance)]
+			$info(A3054_impedance)]
 		if {$n < 0} {error "Invalid impedance interval"}
 		set mask [expr {(1 << ($n+1))-1}]
 	}
 	lset b 28 $mask
-	lset b 29 $config(cp_imp_initial)
+	lset b 29 $info(A3054_imp_initial)
 	lset b 32 $tc
-	lset b 33 [Telemaster_cpperiod $trate $maxrate]
+	lset b 33 [Telemaster_period_test $trate $maxrate]
 	lset b 34 1
-	lset b 35 [Telemaster_cpbyte $config(cp_temperature_measure) {Temperature measure period} 1 255]
+	lset b 35 [Telemaster_byte_test $info(A3054_temperature_measure) \
+		{Temperature measure period} 1 255]
 	foreach {offset channel} {40 x 41 y 42 z} {
-		lset b $offset [Telemaster_cpbyte \
-			$config(cp_acc_${channel}_channel) "Accelerometer $channel channel"]
+		lset b $offset [Telemaster_byte_test \
+			$info(A3054_acc_${channel}_channel) "Accelerometer $channel channel"]
 	}
 	set anyaxis [expr {[lindex $b 40] != 0 || [lindex $b 41] != 0 || [lindex $b 42] != 0}]
-	lset b 43 [expr {$anyaxis ? [Telemaster_cpperiod $accrate $maxrate] : 0}]
+	lset b 43 [expr {$anyaxis ? [Telemaster_period_test $accrate $maxrate] : 0}]
 	lset b 44 1
 	set modes [dict create Sleep 0 Low-Power 1 Normal 2]
 	set ranges [dict create {2g} 0 {4g} 1 {8g} 2 {16g} 3]
 	set odrs [dict create 12.5 5 25 6 50 7 100 8 200 9 400 10 800 11]
 	set sources [dict create Filter 0 100-Hz 1 100-Hz+1-Hz 2]
-	set mode [dict get $modes $config(cp_acc_mode)]
-	set range [dict get $ranges $config(cp_acc_range)]
-	set odr [dict get $odrs $config(cp_acc_odr)]
-	set osr [Telemaster_cpbyte $config(cp_acc_osr) {Accelerometer oversampling} 0 3]
-	set fc [expr {$config(cp_acc_filter) eq "0.24 ODR" ? 128 : 0}]
+	set mode [dict get $modes $info(A3054_acc_mode)]
+	set range [dict get $ranges $info(A3054_acc_range)]
+	set odr [dict get $odrs $info(A3054_acc_odr)]
+	set osr [Telemaster_byte_test $info(A3054_acc_osr) \
+		{Accelerometer oversampling} 0 3]
+	set fc [expr {$info(A3054_acc_filter) eq "0.24 ODR" ? 128 : 0}]
 	lset b 45 [expr {$mode | ($osr << 5) | $fc}]
 	lset b 46 [expr {$odr | ($osr << 4) | ($range << 6)}]
-	lset b 47 [expr {[dict get $sources $config(cp_acc_source)] << 2}]
+	lset b 47 [expr {[dict get $sources $info(A3054_acc_source)] << 2}]
 	lset b 48 $nc
-	lset b 49 [Telemaster_cpperiod $nrate $maxrate]
+	lset b 49 [Telemaster_period_test $nrate $maxrate]
 	lset b 50 1
-	set addr [Telemaster_cpaddress $config(cp_nvm_address) {NVM transmit address}]
+	set addr [Telemaster_addr_test $info(A3054_nvm_address) {NVM transmit address}]
 	if {$addr > 2047} {error "NVM address must be 0 to 2047"}
 	lset b 51 [expr {$addr >> 8}]
 	lset b 52 [expr {$addr & 255}]
@@ -1337,33 +1349,47 @@ proc Telemaster_cpconfiguration {} {
 }
 
 # 
-# Telemaster_cpload loads a configuration file and populates the menubuttons
+# Telemaster_A3054_load reads a configuration file and populates the menubuttons
 # with its contents. We first validate the configuration, and only then do
 # we commit. 
 #
-proc Telemaster_cpload {path} {
+proc Telemaster_A3054_load {} {
 	upvar #0 Telemaster_config config
 	upvar #0 Telemaster_info info
 	
-	set fd [open $path r]
+	# Check that the file exists.
+	set fn $config(config_file)
+	if {![file exists $fn]} {
+		Telemaster_print "ERROR: Cannot find file \"$fn\"."
+		return ""
+	}
+	
+	# Read the file.
+	Telemaster_print "Loading configuration file \"$fn\"."
+	set fd [open $config(config_file) r]
 	set text [read $fd]
 	close $fd
+	
 	set b {}
 	foreach line [split $text \n] {
 		set line [string trim [lindex [split $line {;}] 0]]
 		foreach v $line {
-			set n [Telemaster_cpaddress $v Byte]
+			set n [Telemaster_addr_test $v Byte]
 			if {$n > 255} {error "Byte out of range: $v"}
 			lappend b $n
 		}
 	}
 	if {[llength $b] != 64 || [lrange $b 0 1] ne {86 120}} {
-		error "Expected 64 bytes with key 0x5678"
+		Telemaster_print "WARNING: Expected 64 bytes with key 0x5678."
 	}
 	set base [lindex $b 10]
-	if {$base == 0} {error "Zero dispatch period"}
-	set q(cp_coupling) [lindex "AC DC" [lindex $b 11]]
-	if {$q(cp_coupling) eq ""} {error "Invalid coupling"}
+	if {$base == 0} {
+		Telemaster_print "WARNING: Zero dispatch period."
+	}
+	set q(A3054_coupling) [lindex "AC DC" [lindex $b 11]]
+	if {$q(A3054_coupling) eq ""} {
+		Telemaster_print "WARNING: Invalid coupling."
+	}
 	foreach {name offset allowed} {x1 16 {64 128 256 512 1024} \
 		x2 19 {64 128 256 512 1024} \
 		x3 22 {64 128 256 512 1024} \
@@ -1376,50 +1402,60 @@ proc Telemaster_cpload {path} {
 		if {$period != 0} {
 			set d [expr {$base*$period}]
 			if {1024 % $d != 0 || (1024/$d) ni $allowed} {
-				error "Unsupported $name transmit period"
+				Telemaster_print "WARNING: Unsupported $name transmit period"
 			}
 			set r [expr {1024/$d}]
 		}
-		set q(cp_${name}_rate) $r
-		if {$name ne "acc"} {set q(cp_${name}_channel) [lindex $b $offset]}
+		set q(A3054_${name}_rate) $r
+		if {$name ne "acc"} {set q(A3054_${name}_channel) [lindex $b $offset]}
 	}
 	set mask [lindex $b 28]
-	set q(cp_impedance) Off
+	set q(A3054_impedance) Off
 	if {$mask != 128} {
 		set n [lsearch -exact {1 3 7 15 31 63 127 255} $mask]
-		if {$n < 0} {error "Unsupported impedance mask"}
-		set q(cp_impedance) [expr 1024 << $n]
+		if {$n < 0} {
+			Telemaster_print "WARNING: Unsupported impedance mask."
+			set q(A3054_impedance) 0
+		} else {
+			set q(A3054_impedance) [expr 1024 << $n]
+		}
 	}
-	set q(cp_imp_initial) [lindex $b 29]
-	set q(cp_temperature_measure) [lindex $b 35]
+	set q(A3054_imp_initial) [lindex $b 29]
+	set q(A3054_temperature_measure) [lindex $b 35]
 	foreach {axis offset} {x 40 y 41 z 42} {
-		set q(cp_acc_${axis}_channel) [lindex $b $offset]
+		set q(A3054_acc_${axis}_channel) [lindex $b $offset]
 	}
 	lassign [lrange $b 45 47] c0 c1 c2
-	set q(cp_acc_mode) [lindex "Sleep Low-Power Normal" [expr $c0&3]]
-	set q(cp_acc_range) [lindex "2g 4g 8g 16g" [expr $c1>>6]]
-	set q(cp_acc_odr) [lindex "12.5 25 50 100 200 400 800" [expr ($c1&15)-5]]
-	if {($q(cp_acc_mode) in "Sleep Low-Power") && ($q(cp_acc_odr) eq "")} {
-		set q(cp_acc_odr) 25
+	set q(A3054_acc_mode) [lindex "Sleep Low-Power Normal" [expr $c0&3]]
+	set q(A3054_acc_range) [lindex "2g 4g 8g 16g" [expr $c1>>6]]
+	set q(A3054_acc_odr) [lindex "12.5 25 50 100 200 400 800" [expr ($c1&15)-5]]
+	if {($q(A3054_acc_mode) in "Sleep Low-Power") && ($q(A3054_acc_odr) eq "")} {
+		set q(A3054_acc_odr) 25
 	}
-	set q(cp_acc_osr) [expr {$q(cp_acc_mode) eq "Low-Power" \
+	set q(A3054_acc_osr) [expr {$q(A3054_acc_mode) eq "Low-Power" \
 		? (($c0>>5)&3) : (($c1>>4)&3)}]
-	set q(cp_acc_filter) [lindex "0.45-ODR 0.24-ODR" [expr $c0>>7]]
-	set q(cp_acc_source) [lindex "Filter 100-Hz 100-Hz+1-Hz Filter" \
+	set q(A3054_acc_filter) [lindex "0.45-ODR 0.24-ODR" [expr $c0>>7]]
+	set q(A3054_acc_source) [lindex "Filter 100-Hz 100-Hz+1-Hz Filter" \
 		[expr ($c2>>2)&3]]
-	if {$q(cp_acc_mode) eq "" || $q(cp_acc_odr) eq ""} {
-		error "Unsupported accelerometer mode or ODR"
+	if {$q(A3054_acc_mode) eq "" || $q(A3054_acc_odr) eq ""} {
+		Telemaster_print "WARNING: Unsupported accelerometer mode."
 	}
-	set q(cp_nvm_address) [expr ([lindex $b 51]<<8)|[lindex $b 52]]
-	array set config [array get q]
+
+	set q(A3054_nvm_address) 0
+	if {[llength $b] >= 53} {
+		set q(A3054_nvm_address) [expr {([lindex $b 51] << 8) | [lindex $b 52]}]
+	}
+	
+	Telemaster_print "Load complete, updating configuration panel."
+	array set info [array get q]
 	return $b
 }
 
 #
-# Telemaster_cpwarnings generates warnings when passed a configuration string
+# Telemaster_A3054_warnings generates warnings when passed a configuration string
 # that is not valid.
 #
-proc Telemaster_cpwarnings {b} {
+proc Telemaster_A3054_warnings {b} {
 	upvar #0 Telemaster_config config
 	upvar #0 Telemaster_info info
 	
@@ -1444,159 +1480,274 @@ proc Telemaster_cpwarnings {b} {
 }
 
 #
-# Telemaster_caption either recalls an old configuration by reading a file or
-# saves an existing calibration by writing to a file.
+# Telemaster_A3054_save writes an A3054 panel configuration to disk. If first
+# checks that the panel configuration is correct.
 #
-proc Telemaster_cpaction {action} {
+proc Telemaster_A3054_save {} {
 	upvar #0 Telemaster_config config
 	upvar #0 Telemaster_info info
 	
-	if {[catch {
-		if {$action eq "Load"} {
-			set original [Telemaster_cpload $config(config_file)]
-			LWDAQ_print $info(config_text) "Loaded configuration from\
-				[file tail $config(config_file)] into panel.\n" purple
-		} else {
-			set b [Telemaster_cpconfiguration]
-			set warnings [Telemaster_cpwarnings $b]
-			if {[llength $warnings] > 0} {
-				Telemaster_print "ERROR: $warnings"
-				return ""
-			}
-			if {$action eq "Upload"} {
-				LWDAQ_print $info(config_text) "Uploading panel configuration\
-					to device 0x$config(config_id)." purple
-				Telemaster_upload $config(config_id) $config(config_addr) $b
-				return ""
-			}			
-			set labels {Key-HI Key-LO Reserved Reserved Reserved Reserved \
-				Reserved Reserved Reserved Dispatch-index Dispatch-period \
-				DC-coupling X1-shift X2-shift X3-shift X4-shift X1-channel \
-				X1-period X1-index X2-channel X2-period X2-index X3-channel \
-				X3-period X3-index X4-channel X4-period X4-index Impedance-mask \
-				Initial-impedance Reserved Reserved Temp-channel Temp-period \
-				Temp-index Temp-measure-period Temp-timer-HI Temp-timer-LO \
-				Reserved Reserved Ax-channel Ay-channel Az-channel Acc-period \
-				Acc-index ACC_CONFIG0 ACC_CONFIG1 ACC_CONFIG2 NVM-channel \
-				NVM-period NVM-index NVM-address-HI NVM-address-LO}
-			set fd [LWDAQ_put_file_name $config(config_file)]
-			if {$fd == ""} {return ""}
-			set config(config_file) $fd
-			set fd [open $fd w]
-			try {
-				for {set i 0} {$i<64} {incr i} {
-					set label [lindex $labels $i]
-					if {$label eq ""} {set label Reserved}
-					puts $fd [format {0x%02X ; %s} [lindex $b $i] $label]
-				}
-			} finally {close $fd}
-			LWDAQ_print $info(config_text) "Saved panel configuration to\
-				[file tail $config(config_file)].\n" purple
-		}
-	} error_message options]} {
-		if {[dict get $options -code] == 0} {return}
-		LWDAQ_print $info(config_text) "ERROR: $error_message"
+	set b [Telemaster_A3054_config]
+	set warnings [Telemaster_A3054_warnings $b]
+	if {[llength $warnings] > 0} {
+		Telemaster_print "ERROR: $warnings"
+		return ""
 	}
+	set labels {Key-HI Key-LO Reserved Reserved Reserved Reserved \
+		Reserved Reserved Reserved Dispatch-index Dispatch-period \
+		DC-coupling X1-shift X2-shift X3-shift X4-shift X1-channel \
+		X1-period X1-index X2-channel X2-period X2-index X3-channel \
+		X3-period X3-index X4-channel X4-period X4-index Impedance-mask \
+		Initial-impedance Reserved Reserved Temp-channel Temp-period \
+		Temp-index Temp-measure-period Temp-timer-HI Temp-timer-LO \
+		Reserved Reserved Ax-channel Ay-channel Az-channel Acc-period \
+		Acc-index ACC_CONFIG0 ACC_CONFIG1 ACC_CONFIG2 NVM-channel \
+		NVM-period NVM-index NVM-address-HI NVM-address-LO}
+	set fd [LWDAQ_put_file_name $config(config_file)]
+	if {$fd == ""} {return ""}
+	set config(config_file) $fd
+	set fd [open $fd w]
+	try {
+		for {set i 0} {$i<64} {incr i} {
+			set label [lindex $labels $i]
+			if {$label eq ""} {set label Reserved}
+			puts $fd [format {0x%02X ; %s} [lindex $b $i] $label]
+		}
+	} finally {close $fd}
+	Telemaster_print "Saved panel configuration to\
+		[file tail $config(config_file)].\n" purple
+}
+
+#
+# Telemaster_A3054_upload validates the panel configuration and queues it for
+# transmission to the selected A3054 device.
+#
+proc Telemaster_A3054_upload {} {
+	upvar #0 Telemaster_config config
+	upvar #0 Telemaster_info info
+	
+	set bytes [Telemaster_A3054_config]
+	set warnings [Telemaster_A3054_warnings $bytes]
+	if {[llength $warnings] > 0} {
+		Telemaster_print "ERROR: $warnings"
+		return ""
+	}
+	Telemaster_print "Uploading configuration to\
+		0x$info(config_id), addr $info(A3054_config_addr)."
+	LWDAQ_post [list Telemaster_upload $info(config_id) $info(A3054_config_addr) $bytes]
+	return ""
 }
 
 #
 # Telemaster_configurator opens a new window that allows the user to upload
 # bytes to the non-volatile memory of a telemetry device. We pass as an argument
 # the index of a device in our device list. The routine will look up the
-# identifier of this device. If the identifier is 0xFFFF, all devices will be
-# programmed. The memory address to which we will write bytes we specify either
-# in decimal or in hexadecimal in the format "0x0FFF". The programmer uses a
-# text file as its source of bytes to upload to a device. These bytes must be
-# delimited by whitespace. They can be expressed as decimal values or two-digit
-# hex values in the 0xFF format. Comments may be added after a value by using
-# a semicolon.
+# identifier of this device and its firmware version number so as to call the
+# correct configuration panel routine for configuration options. If the
+# identifier is 0xFFFF, all devices will be programmed.
 #
 proc Telemaster_configurator {n} {
 	upvar #0 Telemaster_config config
 	upvar #0 Telemaster_info info
 	
-	# Set the device id in the programmer panel equal to the identifier of
-	# device "n" in our device list.
-	set config(config_id) [set info(dev$n\_id)]
+	# Find the identifier and version of the device we want to configure.
+	set id [set info(dev$n\_id)]
+	set ver [set info(dev$n\_version)]
 	
-	# Open the transmit panel.
-	set w $info(window)\.xmit_panel
-	if {[winfo exists $w]} {
-		raise $w
-		return ""
+	# Identify the device family from the version number.
+	switch $ver {
+		"2" {set dev "A3054"}
+		default {
+			Telemaster_print "ERROR: Unrecognised firmware version \"$ver\"."
+			return ""
+		}
 	}
-	toplevel $w
-	wm title $w "Telemaster $info(version) Configurator for the A3054 IPT"
 	
+	# If a matching configurator window exists, raise it and return. If a configurator
+	# window exists, but does not match, destroy the existing window.
+	set w $info(window)\.configurator
+	if {[winfo exists $w]} {
+		if {($id == $info(config_id)) && ($ver == $info(config_ver))} {
+			raise $w
+			return ""
+		} else {
+			destroy $w
+		}
+	} 
+	
+	# Assign identifier and version and create new configurator window.
+	set info(config_id) $id
+	set info(config_ver) $ver	
+	toplevel $w
+	wm title $w "Telemaster $info(version) Configurator for $dev Devices"
+	
+	# Make a controls frame and pack the commond controls into it.
 	set f [frame $w.controls]
 	pack $f -side top -fill x
-	
 	label $f.idl -text "Target:"
-	entry $f.ide -textvariable Telemaster_config(config_id) -width 7
+	label $f.ide -textvariable Telemaster_info(config_id) -width 7
 	pack $f.idl $f.ide -side left -expand 1
-
-	button $f.upload -text "Upload to Device" -command \
-		[list LWDAQ_post "Telemaster_cpaction Upload"]	
+	button $f.upload -text "Upload Configuration" -command \
+		[list Telemaster_$dev\_upload]
 	pack $f.upload -side left -expand 1
-
 	button $f.reboot -text "Reboot Device" -command \
-		[list LWDAQ_post "Telemaster_transmit $config(config_id) $info(op_reset)"]
+		[list LWDAQ_post [list Telemaster_transmit $info(config_id) $info(op_reset)]]
 	pack $f.reboot -side left -expand 1
-
-	button $f.recall -text "Load" -command [list Telemaster_cpaction Load]
-	pack $f.recall -side left
-	button $f.save -text "Save" -command [list Telemaster_cpaction Save]
-	pack $f.save -side left
+	button $f.bread -text "Load Configuration" -command \
+		[list Telemaster_$dev\_load]
+	pack $f.bread -side left
+	button $f.bsave -text "Save Configuration" -command \
+		[list LWDAQ_post [list Telemaster_$dev\_save]]
+	pack $f.bsave -side left
 	
-	set f [frame $w.program]
+	# Make a configuration file entry with browse and edit buttons.
+	set f [frame $w.configfile]
 	pack $f -side top -fill x
-	
-	label $f.lprogram -text "File:" -fg $config(label_color)
-	entry $f.eprogram -textvariable Telemaster_config(config_file) -width 60
-	pack $f.lprogram $f.eprogram -side left -expand 1
-
+	label $f.lfile -text "File:" -fg $config(label_color)
+	entry $f.efile -textvariable Telemaster_config(config_file) -width 60
+	pack $f.lfile $f.efile -side left -expand 1
 	foreach a {Browse Edit} {
 		set b [string tolower $a]
-		button $f.$b -text $a -command "LWDAQ_post Telemaster_configurator_$b"
+		button $f.$b -text $a -command \
+			[list LWDAQ_post [list Telemaster_$b config]]
 		pack $f.$b -side left -expand 1
 	}
 	
-	set f [frame $w.configpane]
+	# Make the frame for the device panel and call the device-specific panel
+	# generator.
+	set f [frame $w.devpanel]
 	pack $f -side top -fill x
-	Telemaster_configpane $f
+	Telemaster_$dev\_panel $f
 	
-	set info(config_text) [LWDAQ_text_widget $w 80 15]
-	LWDAQ_print $info(config_text) "Telemaster Configurator\n" purple
-
+	# We are done.
 	return "" 
 }
 
 #
-# Telemaster_configurator_browse opens a file browser to select the program
+# Telemaster_browse opens a file browser to select the program
 # file.
 #
-proc Telemaster_configurator_browse {} {
+proc Telemaster_browse {{caller "config"}} {
 	upvar #0 Telemaster_config config
 	upvar #0 Telemaster_info info
 
-	set fn [LWDAQ_get_file_name 0 [file dirname $config(config_file)]]
-	if {$fn != ""} {set config(config_file) $fn}
+	set fn [LWDAQ_get_file_name 0 [file dirname $config($caller\_file)]]
+	if {$fn != ""} {set config($caller\_file) $fn}
 	return ""
 }
 
 #
-# Telemaster_configurator_edit opens the data file in an editor window.
+# Telemaster_edit opens a file in an editor window.
 #
-proc Telemaster_configurator_edit {} {
+proc Telemaster_edit {{caller "config"}} {
 	upvar #0 Telemaster_config config
 	upvar #0 Telemaster_info info
 
-	if {[winfo exists $info(config_ew)]} {
-		raise $info(config_ew)
+	if {[winfo exists $info($caller\_ew)]} {
+		raise $info($caller\_ew)
 	} else {
-		set info(config_ew) [LWDAQ_edit_script Open $config(config_file)]
+		set info($caller\_ew) [LWDAQ_edit_script Open $config($caller\_file)]
 	}
-	return $info(config_ew)
+	return $info($caller\_ew)
+}
+
+#
+# Telemaster_calibrator opens a new window that allows the user to upload bytes
+# directly from a file to the non-volatile memory of a telemetry device. We pass
+# as an argument the index of a device in our device list. The routine will look
+# up the identifier of this device. If the identifier is 0xFFFF, all devices
+# will be calibrated. The calibrator does not check what it uploads. It permits
+# semicolon-delimited comments in the calibration file. It allows us to specify
+# the NVM address to which the calibration will be uploaded, so we can use it to
+# calibrate, or to upload an arbitrary configuration file to any device.
+#
+proc Telemaster_calibrator {} {
+	upvar #0 Telemaster_config config
+	upvar #0 Telemaster_info info
+	
+	# If a matching configurator window exists, raise it and return. We have
+	# changed the calibration device identifier already to match the device for
+	# which we pressed the Calibrator button.
+	set w $info(window)\.calibrator
+	if {[winfo exists $w]} {
+		raise $w
+		return ""
+	} 
+	
+	# Assign identifier and version and create new configurator window.
+	toplevel $w
+	wm title $w "Telemaster $info(version) Calibrator"
+	
+	# Make a frame for target, address, and controls.
+	set f [frame $w.target]
+	pack $f -side top -fill x
+	label $f.idl -text "Target Identifier (hex):"
+	entry $f.ide -textvariable Telemaster_info(calib_id) -width 7
+	pack $f.idl $f.ide -side left -expand 1
+	label $f.addrl -text "Destination Address (hex or decimal):"
+	entry $f.addre -textvariable Telemaster_info(calib_addr) -width 8
+	pack $f.addrl $f.addre -side left -expand 1
+	
+	# Choose and Save calibration file buttons.
+	set f [frame $w.files]
+	pack $f -side top -fill x
+	button $f.reboot -text "Reboot Target" -command {
+		LWDAQ_post [list Telemaster_transmit \
+			$Telemaster_info(calib_id) $Telemaster_info(op_reset)]
+	}
+	pack $f.reboot -side left -expand 1
+	button $f.upload -text "Upload Calibration to Target" -command \
+		[list Telemaster_calibrator_upload]
+	pack $f.upload -side left -expand 1
+	button $f.browse -text "Choose Calibration File" -command \
+		[list LWDAQ_post [list Telemaster_browse calib]]
+	pack $f.browse -side left -expand 1
+	button $f.edit -text "Edit Calibration File" -command \
+		[list LWDAQ_post [list Telemaster_edit calib]]
+	pack $f.edit -side left -expand 1
+	
+	# Make a configuration file entry.
+	set f [frame $w.calibfile]
+	pack $f -side top -fill x
+	label $f.lfile -text "File:" -fg $config(label_color)
+	entry $f.efile -textvariable Telemaster_config(calib_file) -width 60
+	pack $f.lfile $f.efile -side left -expand 1
+	
+	# We are done.
+	return "" 
+}
+
+#
+# Telemaster_calibrator_upload reads a calibration file and uploads
+# its bytes to the target device.
+#
+proc Telemaster_calibrator_upload {} {
+	upvar #0 Telemaster_config config
+	upvar #0 Telemaster_info info
+	
+	# Check that the calibration file exists.
+	if {![file exists $config(calib_file)]} {
+		Telemaster_print "ERROR: Cannot find\
+			programming data file \"$config(config_file)\"."
+		return ""
+	}
+	
+	# Read values from the file, removing comments following semicolons and
+	# ignoring empty lines.
+	set f [open $config(calib_file)]
+	set data [read $f]
+	close $f
+	set data [regsub -all {;[^\n]*\n} $data " "]
+	set data [regsub -all {\n} $data " "]
+	set data [string trim $data]
+	Telemaster_print "Read [llength $data] data bytes\
+		from \"[file tail $config(calib_file)]\"."
+	
+	# Use the generic Telemaster_upload command to upload to NVM.
+	LWDAQ_post [list Telemaster_upload $info(calib_id) $info(calib_addr) $data]
+	
+	# Return the bytes read.
+	return $data
 }
 
 #
@@ -1621,52 +1772,29 @@ proc Telemaster_configurator_edit {} {
 # posting itself to the event queue, the upload process allows the Receiver
 # Instrument and the Telemaster Monitor to continue operating.
 #
-proc Telemaster_upload {{id ""} {addr ""} {data ""}} {
+proc Telemaster_upload {id addr data} {
 	upvar #0 Telemaster_config config
 	upvar #0 Telemaster_info info
 	
-	# If no identifier argument has been passed, use the value in the panel.
-	if {$id == ""} {
-		set id $config(config_id)
-	}
-	
-	# If no address argment has been passed, use the value in the panel.
-	if {$addr == ""} {
-		set addr $config(config_addr)
-	}
-	
-	# If no data argument has been passed, try to read data from the program
-	# file.
+	# If no data has been passed, return.
 	if {$data == ""} {
-		if {[file exists $config(config_file)]} {
-			set f [open $config(config_file)]
-			set data [read $f]
-			close $f
-			set data [regsub -all {;[^\n]*\n} $data " "]
-			set data [regsub -all {\n} $data " "]
-			set data [string trim $data]
-			LWDAQ_print $info(config_text) "Read [llength $data] data bytes\
-				from \"[file tail $config(config_file)]\"."
-		} else {
-			LWDAQ_print $info(config_text) "ERROR: Cannot find\
-				programming data file \"$config(config_file)\"."
-			return ""
-		} 
+		Telemaster_print "ERROR: No data supplied."
+		return ""
 	}
 	
 	# Check the address and data lengths.
 	if {$addr % $info(nvm_pagelen) != 0} {
-		LWDAQ_print $info(config_text) "ERROR: Memory address must lie\
+		Telemaster_print "ERROR: Memory address must lie\
 			on a sixteen-byte boundary."
 		return ""
 	}
 	if {[llength $data] % $info(nvm_pagelen) != 0} {
-		LWDAQ_print $info(config_text) "ERROR: Number of data bytes must be\
+		Telemaster_print "ERROR: Number of data bytes must be\
 			divisible by sixteen."
 		return ""
 	}
 	if {[llength $data] < $info(nvm_pagelen)} {
-		LWDAQ_print $info(config_text) "ERROR: Number of data bytes must be\
+		Telemaster_print "ERROR: Number of data bytes must be\
 			at least sixteen."
 		return ""
 	}
@@ -1686,7 +1814,7 @@ proc Telemaster_upload {{id ""} {addr ""} {data ""}} {
 	set addr_l [expr $addr % 256]
 	
 	# Print a notification.
-	LWDAQ_print $info(config_text) "Uploading [llength $segment] bytes\
+	Telemaster_print "Uploading [llength $segment] bytes\
 		to 0x[format %04X $addr] on device 0x$id\..."
 
 	# Compose the upload command and transmit.
@@ -1701,8 +1829,6 @@ proc Telemaster_upload {{id ""} {addr ""} {data ""}} {
 	# event queue.
 	if {[llength $data] >= $info(config_seglen)} {
 		LWDAQ_post [list Telemaster_upload $id $addr $data]
-	} else {
-		LWDAQ_print $info(config_text) "Done.\n" purple
 	}
 	
 	# We are done.
@@ -1771,6 +1897,12 @@ proc Telemaster_open {} {
 		pack $f.$b -side left -expand 1
 	}
 	
+	if {[file exists $info(calibrator_keyfile)]} {
+		button $f.calibrator -text "Calibrator" -fg $info(calibrator_color) -command \
+			[list LWDAQ_post "Telemaster_calibrator" front]
+		pack $f.calibrator -side left -expand 1
+	}
+
 	if {[llength $info(dev_list)] == 0} {
 		Telemaster_add_device
 	} else {

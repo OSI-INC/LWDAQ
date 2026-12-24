@@ -15,12 +15,13 @@ _CodeSignature/
 /Build/*.exe
 
 # Transient Tcl Scripts and Generated Files
-/Tools/Data/*.tcl
-/LWDAQ.app/Contents/LWDAQ/Toolmaker.tcl
-/LWDAQ.app/Contents/LWDAQ/Packages/pkgIndex.tcl
-/LWDAQ.app/Contents/LWDAQ/Configuration/*.tcl
-/LWDAQ.app/Contents/LWDAQ/Temporary/*.tcl
-/LWDAQ.app/Contents/LWDAQ/Temporary/*.txt
+/Tools/Data/*
+/Scripts/Toolmaker.tcl
+/Scripts/Packages/pkgIndex.tcl
+/Scripts/Configuration/*.tcl
+/Scripts/Temporary/*.tcl
+/Scripts/Temporary/*.txt
+!/Scripts/Temporary/readme.txt
 
 # Icon files.
 /LWDAQ.app/Icon?

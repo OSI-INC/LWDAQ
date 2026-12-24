@@ -31,7 +31,7 @@ proc RAG_Manager_init {} {
 #
 # Set up the RAG Manager in the LWDAQ tool system.
 #
-	LWDAQ_tool_init "RAG_Manager" "8.7"
+	LWDAQ_tool_init "RAG_Manager" "8.9"
 	if {[winfo exists $info(window)]} {return ""}
 #
 # Set the default directory root for the RAG library and initialize file names.
@@ -103,19 +103,23 @@ https://www.opensourceinstruments.com/Chat/Manual.html
 	set config(high_rel_thr) "0.55"
 	set config(mid_rel_thr) "0.30"
 	set config(high_rel_model) "gpt-5.6-luna"
-	set config(mid_rel_model) "gpt-5.6-luna"
-	set config(low_rel_model) "gpt-5.6-luna"
 	set config(high_rel_words) "80000"
-	set config(mid_rel_words) "40000"
-	set config(low_rel_words) "0"
 	set config(high_rel_chat_words) "3000"
+	set config(high_rel_effort) "medium"
+	set config(mid_rel_model) "gpt-5.6-luna"
+	set config(mid_rel_words) "40000"
 	set config(mid_rel_chat_words) "3000"
+	set config(mid_rel_effort) "medium"
+	set config(low_rel_model) "gpt-5.6-luna"
+	set config(low_rel_words) "0"
 	set config(low_rel_chat_words) "3000"
+	set config(low_rel_effort) "none"
 	set config(max_question_words) "1000"
 	set config(embed_model) "text-embedding-3-small"
 	set config(summarize_model) "gpt-5.4-mini"
 	set config(completion_endpoint) "https://api.openai.com/v1/chat/completions"
 	set config(embedding_endpoint) "https://api.openai.com/v1/embeddings"
+	set config(question_lookback) "0"
 #
 # Behavior of the chat handler.
 #
@@ -2544,7 +2548,6 @@ proc RAG_Manager_retrieve {} {
 			[expr $config(max_question_words)*$info(word_size)] characters."
 		return "ERROR"
 	}
-
 		
 	set info(control) "Retrieve"
 	RAG_Manager_print "Retrieval for $info(ip) [RAG_Manager_time]" purple
@@ -2572,34 +2575,36 @@ proc RAG_Manager_retrieve {} {
 		}
 	}
 
-	set retrieval [RAG_Manager_relevant_chunks $question $api_key]
-	set rel [lindex $retrieval 1]
-	if {($rel < $config(high_rel_thr)) \
-			&& ($rel >= $config(mid_rel_thr)) \
-			&& ([llength $question_history] > 0)} {
-		RAG_Manager_print "A mid-relevance question, relevance=$rel,\
-			repeat retrieval with one previous question appended."
-		set new_question "[lindex $question_history 0] $question"
-		set question_history [lreplace $question_history 0 0]
-		set retrieval [RAG_Manager_relevant_chunks $new_question $api_key]
+	set combined $question
+	set lookback 0
+	set rel 0.0
+	while {1} {
+		set retrieval [RAG_Manager_relevant_chunks $combined $api_key]
 		set rel [lindex $retrieval 1]
-	}
-	if {($rel < $config(high_rel_thr)) \
-			&& ($rel >= $config(mid_rel_thr)) \
-			&& ([llength $question_history] > 0)} {
-		RAG_Manager_print "Still a mid-relevance question, relevance=$rel,\
-			repeat retrieval with two previous question appended."
-		set new_question "[lindex $question_history 0] $new_question"
-		set question_history [lreplace $question_history 0 0]
-		set retrieval [RAG_Manager_relevant_chunks $new_question $api_key]
-		set rel [lindex $retrieval 1]
+		if {$rel >= $config(high_rel_thr)} {
+			RAG_Manager_print "Question+$lookback\
+				relevance=$rel >= high_rel_thr=$config(high_rel_thr)."
+			break
+		} elseif {([llength $question_history] > 0) \
+			&& ($lookback < $config(question_lookback))} {
+				RAG_Manager_print "Question+$lookback relevance=$rel\
+					< high_rel_thr=$config(high_rel_thr),\
+					extending question with lookback."
+				set combined "[lindex $question_history 0] $combined"
+				set question_history [lreplace $question_history 0 0]
+				incr lookback
+		} else {
+			RAG_Manager_print "Question+$lookback\
+				relevance=$rel < high_rel_thr=$config(high_rel_thr)."
+			break
+		}
 	}
 
 	set info(relevance) $rel
 	if {$rel >= $config(high_rel_thr)} {
 		set content_max $config(high_rel_words)
 		set chat_max $config(high_rel_chat_words)
-		RAG_Manager_print "High-relevance user question,\
+		RAG_Manager_print "High-relevance question,\
 			relevance=$rel, $content_max words content,\
 			$chat_max words chat for completion." 
 	} elseif {$rel >= $config(mid_rel_thr)} {
@@ -2684,30 +2689,31 @@ proc RAG_Manager_retrieve {} {
 #
 # RAG_Manager_get_answer submits a list of chunks and a question to the chat
 # completion end point and returns the answer it obtains. It takes as in put
-# five parameters: the completion model name, the assistant prompt, the
-# documentation and chat history content, the question, and an api key location.
-# It returns the entire result from the end point, as a json record, and leaves
-# it to the calling procedure to extract the answer. In order to help us debug
-# our chatbot's presentation of answers, the get-answer procedure examines the
-# diag_answer string, and if this string is not empty, the procedure returns its
-# contents instead of fetching an answer from the completion endpoint. The
-# diagnostic answer passes through the formatting of the manager and chatbot.
-# The RAG Manager's configuration panel allows us to edit the diagnostic string.
-# The get-answer routine combines its supporting documentation into a single
-# json string, which it writes to disk using a random file name. To connect to
-# the endpoint, the routine uses the command-line "curl" utility, telling the
-# utility to read the contents of the post command from the json file. By this
-# means, we do not pass on the commmand line thousands of tokens of
-# documentation, nor do we risk some character in the documentation upsetting
-# the parsing of the curl command line.
+# five parameters: the completion model name, reasoning effort, the assistant
+# prompt, the documentation and chat history content, the question, and an api
+# key location. It returns the entire result from the end point, as a json
+# record, and leaves it to the calling procedure to extract the answer. In order
+# to help us debug our chatbot's presentation of answers, the get-answer
+# procedure examines the diag_answer string, and if this string is not empty,
+# the procedure returns its contents instead of fetching an answer from the
+# completion endpoint. The diagnostic answer passes through the formatting of
+# the manager and chatbot. The RAG Manager's configuration panel allows us to
+# edit the diagnostic string. The get-answer routine combines its supporting
+# documentation into a single json string, which it writes to disk using a
+# random file name. To connect to the endpoint, the routine uses the
+# command-line "curl" utility, telling the utility to read the contents of the
+# post command from the json file. By this means, we do not pass on the commmand
+# line thousands of tokens of documentation, nor do we risk some character in
+# the documentation upsetting the parsing of the curl command line.
 #
-proc RAG_Manager_get_answer {model prompt contents question api_key} {
+proc RAG_Manager_get_answer {model effort prompt contents question api_key} {
 	upvar #0 RAG_Manager_info info
 	upvar #0 RAG_Manager_config config
 	
 	set prompt [RAG_Manager_json_format $prompt]
  	set json_body "\{\n\
 		\"model\": \"$model\",\n\
+		\"reasoning_effort\": \"$effort\",\n\
 		\"messages\": \[\n"
 	append json_body "    \{ \"role\": \"system\", \"content\": \"$prompt\" \},\n"
 	foreach content $contents {
@@ -2730,7 +2736,7 @@ proc RAG_Manager_get_answer {model prompt contents question api_key} {
 	append json_body "  \]\n\}"
 	
 	set name [expr round(rand()*$info(rand_fn_scale))]
-	set jfn [file join $info(log_dir) "J$name\.json"] 
+	set jfn [file normalize [file join $info(log_dir) "J$name\.json"]]
 	set f [open $jfn w]
 	puts $f $json_body
 	close $f
@@ -2738,33 +2744,37 @@ proc RAG_Manager_get_answer {model prompt contents question api_key} {
 	set cmd [list | curl -sS -X POST $config(completion_endpoint) \
 	  -H "Content-Type: application/json" \
 	  -H "Authorization: Bearer $api_key" \
-	  -d "@$jfn"] 
-
+	  -d "@$jfn" 2>@1]
+  
 	if {[string length [string trim $config(diag_answer)]] > 0} {
 		RAG_Manager_print "WARNING: Diagnostic answer, no completion, json on disk."
 		return "\"content\": \"$config(diag_answer)\""
 	}
 
 	set ch [open $cmd]
+	
 	fconfigure $ch -blocking 0 -buffering line
 	set result ""
 	set start_time [clock seconds]
 	while {1} {
-		set line [gets $ch]
+		set n [gets $ch line]
+		if {$n >= 0} {
+			append result "$line\n"
+		}
 		if {[eof $ch]} {
 			break
-		} elseif {$line != ""} {
-			append result "$line\n"
 		}
 		if {[clock seconds] - $start_time > $config(answer_timeout_s)} {
 			set result "\"content\": \"$config(timeout_message)\""
 			break
 		}
 		LWDAQ_update
-	}		  
-	
-	catch {close $ch}
-	catch {[file delete $jfn]}
+	}  
+
+	if {[catch {close $ch} error_message]} {
+		RAG_Manager_print "ERROR: $error_message"
+	}
+	catch {file delete $jfn}
 	
 	return $result
 }
@@ -2833,16 +2843,19 @@ proc RAG_Manager_submit {} {
 	if {$r >= $config(high_rel_thr)} {
 		set model $config(high_rel_model)
 		set prompt [string trim $config(high_rel_prompt)]
+		set effort $config(high_rel_effort)
 		RAG_Manager_print "High-relevance question, relevance=$r,\
 			use $model and high-relevance completion prompt." brown
 	} elseif {$r >= $config(mid_rel_thr)} {
-		set prompt [string trim $config(mid_rel_prompt)]
 		set model $config(mid_rel_model)
+		set prompt [string trim $config(mid_rel_prompt)]
+		set effort $config(mid_rel_effort)
 		RAG_Manager_print "Mid-relevance question, relevance=$r,\
 			use $model and mid-relevance completion prompt." brown
 	} else {
 		set model $config(low_rel_model)
 		set prompt [string trim $config(low_rel_prompt)]
+		set effort $config(low_rel_effort)
 		RAG_Manager_print "Low-relevance question, relevance=$r,\
 		 	use $model and low-relevance completion prompt." brown
 	}
@@ -2865,11 +2878,13 @@ proc RAG_Manager_submit {} {
 	}
 	set size [expr $size + [string length $question]]
 	set words [expr $size / $info(word_size)]
-	RAG_Manager_print "Submitting $words words to $model for completion."
+	RAG_Manager_print "Submitting $words words to $model with\
+		effort $effort for completion."
 	append info(chat) "Question: [string trim $question]\n"
 	set start_ms [clock milliseconds]
 	set info(result) [RAG_Manager_get_answer \
 		 $model \
+		 $effort \
 		 $prompt \
 		 $info(contents) \
 		 $question \
@@ -2885,7 +2900,7 @@ proc RAG_Manager_submit {} {
 	} elseif {[regexp {"message": *"((?:[^"\\]|\\.)*)"} $info(result) -> message]} {
 		set answer "ERROR: $message"
 	} else {
-		set answer "ERROR: Could not find answer or error message in result."
+		set answer "ERROR: Could not find answer or error in result."
 	}
 	
 	# Print the answer to the console or log file. We want to know what the

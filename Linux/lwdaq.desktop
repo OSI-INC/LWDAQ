@@ -6,4 +6,4 @@ Exec=%P/lwdaq
 Name=LWDAQ
 GenericName=Data Acquisition Program
 Path=%P
-Icon=%P/LWDAQ.app/Contents/Linux/LWDAQ.png
+Icon=%P/Linux/LWDAQ.png

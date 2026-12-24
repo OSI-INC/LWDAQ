@@ -5,26 +5,32 @@
 # (C) 2004-2020, Kevan Hashemi, Brandeis University
 # (C) 2021, Kevan Hashemi, Open Source Instruments Inc.
 
-# Determine the operating system. Our Default
-# operating system is Unix.
-OS = Unknown
-ifneq ($(shell uname -a | grep -i Darwin),)
+# Use the bundled interpreters on MacOS, Windows, and x86_64 Linux.
+SYSTEM := $(shell uname -s)
+OS = Other
+ifeq ($(SYSTEM),Darwin)
 	OS = MacOS
 endif
-ifneq ($(shell uname -a | grep -i Windows),)
+ifneq ($(filter MINGW% MSYS% CYGWIN% Windows%,$(SYSTEM)),)
 	OS = Windows
 endif
-ifneq ($(shell uname -a | grep -i Linux),)
-	OS = Linux
-	ifneq ($(shell cat /etc/os-release | grep -i Raspbian),)
-		OS = Raspbian
+ifeq ($(SYSTEM),Linux)
+	ifeq ($(shell uname -m),x86_64)
+		OS = Linux
 	endif
 endif
 
-# Determine the location of the TclTk libraries and the GCC libraries. By default,
-# we assume use of system TclTk and default architecture.
-TCL_FLAGS = 
-FPC_FLAGS = -O3
+# Use the system TclTk and a native build on other systems.
+TCL_FLAGS =
+FPC_FLAGS = -O3 -Cg
+LWDAQ_DIR = ../Other
+LWDAQ = lwdaq.so
+
+ifeq ($(OS),MacOS)
+	TCL_FLAGS = -Ff../LWDAQ.app/Contents/Frameworks
+	FPC_FLAGS = -Px86_64 -O3 -WM10.9
+	LWDAQ_DIR = ../LWDAQ.app/Contents/MacOS
+endif
 
 # On Windows, we tell FPC compiler where it can find the TclTk libraries, so
 # that it can embed a path to these libraries in the compiled object. At
@@ -46,8 +52,9 @@ endif
 # in our LWDAQ bundle, and must be named X.dll, where X is the library root name
 # we specify in our Pascal code. 
 ifeq ($(OS),Windows)
-	TCL_FLAGS = -k-L../LWDAQ.app/Contents/Windows/bin
+	TCL_FLAGS = -k-L../Windows/bin
 	FPC_FLAGS = -Px86_64 -O3
+	LWDAQ_DIR = ../Windows
 endif
 
 # On Linux, weak linking is the default, so we don't have to tell the Pascal
@@ -61,23 +68,8 @@ endif
 ifeq ($(OS),Linux)
 	TCL_FLAGS = 
 	FPC_FLAGS = -Px86_64 -O3 -Cg
+	LWDAQ_DIR = ../Linux
 endif
-
-# Raspbian is Linux compiled for the the Raspberry Pi, architecture is ARM and
-# will run 32-bit and 64-bit code. Our LWDAQ distribution does not come bundled
-# with a Raspbian LWDAQ library or Raspbian TclTk executables. Instead, we ask
-# the user to install TclTk and FPC and compile the LWDAQ library herself.
-# Raspbian, being Linux, uses weak linking by default. We need to force
-# position-independent code with -Cg so the library is dynamic. We don't specify
-# the architecture because we don't need to: FPC will use the local architecture.
-ifeq ($(OS),Raspbian)
-	TCL_FLAGS = 
-	FPC_FLAGS = -O3 -Cg
-endif
-
-# Names and locations of shared libraries.
-LWDAQ_DIR = ../LWDAQ.app/Contents/LWDAQ
-LWDAQ = lwdaq.so_$(OS)
 
 # Location of the Pascal sources for units and libraries.
 SRC_DIR = ../Sources
@@ -115,6 +107,7 @@ test: test.pas $(OBJA)
 # library using the install_name_tool command.
 $(LWDAQ): $(SRC_DIR)/lwdaq.pas $(OBJA) $(OBJB)
 	fpc $< -o./$@ $(FPC_FLAGS) $(TCL_FLAGS)
+	mkdir -p $(LWDAQ_DIR)
 	cp -f $@ $(LWDAQ_DIR)/$@
 ifeq ($(OS),MacOS)
 	install_name_tool -change \
