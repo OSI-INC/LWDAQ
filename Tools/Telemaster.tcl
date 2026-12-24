@@ -40,7 +40,6 @@ proc Telemaster_init {} {
 	set info(runtime_tick_s) "512"
 	set info(s_per_hr) "3600"
 	set info(hr_per_day) "24"
-	set info(disabling_shift) "7"
 
 	# Command transmission parameters.
 	set config(initiate_delay) "0.005"
@@ -112,14 +111,20 @@ proc Telemaster_init {} {
 	set config(config_file) "~/Desktop/Config.txt"
 	set info(nvm_pagelen) "16"
 	set info(config_seglen) $info(nvm_pagelen)
-	set info(config_addr) "0x0100"
 	set info(config_ew) $info(window).configew
 	
 	# Calibrator panel controls
+	set info(calibrator_keyfile) [file join \
+		[file dirname $info(settings_file_name)] \
+		Telemaster_Enable_Calibrator.txt]
 	set info(calib_id) "FFFF"	
 	set config(calib_file) "~/Desktop/Calib.txt"
 	set info(calib_addr) "0x0000"
 	set info(calib_ew) $info(window).calibew
+	
+	# Device-specifigy configuration constants.
+	set info(A3054_disabling_shift) "7"
+	set info(A3054_config_addr) "0x0100"
 	
 	if {[file exists $info(settings_file_name)]} {
 		uplevel #0 [list source $info(settings_file_name)]
@@ -760,14 +765,19 @@ proc Telemaster_draw_list {} {
 				Zon green \
 				Zoff black \
 				Query black \
-				Configurator black \
-				Calibrator black} {
+				Configurator black} {
 			set b [string tolower $a]
 			button $ff.$b -text $a -padx $padx -fg $c -command \
 				[list LWDAQ_post "Telemaster_$b $n" front]
 			pack $ff.$b -side left -expand 1
 		}
 
+		if {[file exists $info(calibrator_keyfile)]} {
+			button $ff.calibrator -text "Calibrator" -padx $padx -fg $c -command \
+				[list LWDAQ_post "Telemaster_calibrator $n" front]
+			pack $ff.calibrator -side left -expand 1
+		}
+	
 		foreach {a c} {version 3} {
 			label $ff.l$a -text "$a\:" -fg $config(label_color)
 			entry $ff.$a -textvariable Telemaster_info(dev$n\_$a) -width $c
@@ -1071,6 +1081,9 @@ proc Telemaster_A3054_defaults {} {
 	set info(A3054_temperature_channel) "8"
 	set info(A3054_temperature_rate) "Off"
 	set info(A3054_temperature_measure) "8"
+	set info(A3054_nvm_channel) "2"
+	set info(A3054_nvm_rate) "Off"
+	set info(A3054_nvm_address) "0"
 	foreach {i channel} "1 1 2 2 3 3 4 4" {
 		set info(A3054_x${i}_channel) $channel
 		set info(A3054_x${i}_rate) "64"
@@ -1165,6 +1178,15 @@ proc Telemaster_A3054_panel {f} {
 			"[string toupper $axis] channel (0=off)" \
 			Telemaster_info(A3054_acc_${axis}_channel)
 	}
+
+	set a [labelframe $right.nvm -text {NVM}]
+	pack $a -fill x
+	Telemaster_entry $a nc {NVM channel} \
+		Telemaster_info(A3054_nvm_channel)
+	Telemaster_menu $a nr {NVM SPS} \
+		Telemaster_info(A3054_nvm_rate) {Off 1024}
+	Telemaster_entry $a na {NVM start address} \
+		Telemaster_info(A3054_nvm_address)
 		
 	return ""
 }
@@ -1251,7 +1273,7 @@ proc Telemaster_A3054_config {} {
 		if {$rate($i) > 0} {lappend rates $rate($i)}
 		set ch($i) [Telemaster_byte_test $info(A3054_x${i}_channel) "X$i channel"]
 		if {$rate($i) == 0} {
-			set shift $info(disabling_shift)
+			set shift $info(A3054_disabling_shift)
 		} else {
 			set shift 0
 			for {set r $rate($i)} {$r > 64} {set r [expr {$r/2}]} {incr shift}
@@ -1319,6 +1341,12 @@ proc Telemaster_A3054_config {} {
 	lset b 46 [expr {$odr | ($osr << 4) | ($range << 6)}]
 	lset b 47 [expr {[dict get $sources $info(A3054_acc_source)] << 2}]
 	lset b 48 $nc
+	lset b 49 [Telemaster_period_test $nrate $maxrate]
+	lset b 50 1
+	set addr [Telemaster_addr_test $info(A3054_nvm_address) {NVM transmit address}]
+	if {$addr > 2047} {error "NVM address must be 0 to 2047"}
+	lset b 51 [expr {$addr >> 8}]
+	lset b 52 [expr {$addr & 255}]
 	return $b
 }
 
@@ -1414,6 +1442,11 @@ proc Telemaster_A3054_load {} {
 	if {$q(A3054_acc_mode) eq "" || $q(A3054_acc_odr) eq ""} {
 		Telemaster_print "WARNING: Unsupported accelerometer mode."
 	}
+
+	set q(A3054_nvm_address) 0
+	if {[llength $b] >= 53} {
+		set q(A3054_nvm_address) [expr {([lindex $b 51] << 8) | [lindex $b 52]}]
+	}
 	
 	Telemaster_print "Load complete, updating configuration panel."
 	array set info [array get q]
@@ -1488,22 +1521,22 @@ proc Telemaster_A3054_save {} {
 }
 
 #
-# Telemaster_A3054_upload transmits the panel configuration to an A3054 device.
-# It first checks that the panel-defined configuration is valid.
+# Telemaster_A3054_upload validates the panel configuration and queues it for
+# transmission to the selected A3054 device.
 #
 proc Telemaster_A3054_upload {} {
 	upvar #0 Telemaster_config config
 	upvar #0 Telemaster_info info
 	
-	set b [Telemaster_A3054_config]
-	set warnings [Telemaster_A3054_warnings $b]
+	set bytes [Telemaster_A3054_config]
+	set warnings [Telemaster_A3054_warnings $bytes]
 	if {[llength $warnings] > 0} {
 		Telemaster_print "ERROR: $warnings"
 		return ""
 	}
-	Telemaster_print "Uploading configuration\
-		to device 0x$info(config_id)." purple
-	Telemaster_upload $info(config_id) $info(config_addr) $b
+	Telemaster_print "Uploading configuration to\
+		0x$info(config_id), addr $info(A3054_config_addr)."
+	LWDAQ_post [list Telemaster_upload $info(config_id) $info(A3054_config_addr) $bytes]
 	return ""
 }
 
@@ -1557,7 +1590,7 @@ proc Telemaster_configurator {n} {
 	label $f.ide -textvariable Telemaster_info(config_id) -width 7
 	pack $f.idl $f.ide -side left -expand 1
 	button $f.upload -text "Upload Configuration" -command \
-		[list LWDAQ_post [list Telemaster_$dev\_upload]]	
+		[list Telemaster_$dev\_upload]
 	pack $f.upload -side left -expand 1
 	button $f.reboot -text "Reboot Device" -command \
 		[list LWDAQ_post [list Telemaster_transmit $info(config_id) $info(op_reset)]]
@@ -1566,7 +1599,7 @@ proc Telemaster_configurator {n} {
 		[list Telemaster_$dev\_load]
 	pack $f.bread -side left
 	button $f.bsave -text "Save Configuration" -command \
-		[list Telemaster_$dev\_save]
+		[list LWDAQ_post [list Telemaster_$dev\_save]]
 	pack $f.bsave -side left
 	
 	# Make a configuration file entry with browse and edit buttons.
@@ -1661,20 +1694,20 @@ proc Telemaster_calibrator {n} {
 	entry $f.addre -textvariable Telemaster_info(calib_addr) -width 8
 	pack $f.addrl $f.addre -side left -expand 1
 	button $f.reboot -text "Reboot Target" -command \
-		[list LWDAQ_post [list Telemaster_transmit $info(config_id) $info(op_reset)]]
+		[list LWDAQ_post [list Telemaster_transmit $info(calib_id) $info(op_reset)]]
 	pack $f.reboot -side left -expand 1
 	
 	# Choose and Save calibration file buttons.
 	set f [frame $w.files]
 	pack $f -side top -fill x
 	button $f.upload -text "Upload Calibration to Target" -command \
-		[list LWDAQ_post [list Telemaster_calibrator_upload]]	
+		[list Telemaster_calibrator_upload]
 	pack $f.upload -side left -expand 1
 	button $f.browse -text "Choose Calibration File" -command \
-			[list LWDAQ_post [list Telemaster_browse calib]]
+		[list LWDAQ_post [list Telemaster_browse calib]]
 	pack $f.browse -side left -expand 1
 	button $f.edit -text "Edit Calibration File" -command \
-			[list LWDAQ_post [list Telemaster_edit calib]]
+		[list LWDAQ_post [list Telemaster_edit calib]]
 	pack $f.edit -side left -expand 1
 	
 	# Make a configuration file entry.
@@ -1715,7 +1748,7 @@ proc Telemaster_calibrator_upload {} {
 		from \"[file tail $config(calib_file)]\"."
 	
 	# Use the generic Telemaster_upload command to upload to NVM.
-	Telemaster_upload $info(calib_id) $info(calib_addr) $data
+	LWDAQ_post [list Telemaster_upload $info(calib_id) $info(calib_addr) $data]
 	
 	# Return the bytes read.
 	return $data
@@ -1743,21 +1776,11 @@ proc Telemaster_calibrator_upload {} {
 # posting itself to the event queue, the upload process allows the Receiver
 # Instrument and the Telemaster Monitor to continue operating.
 #
-proc Telemaster_upload {{id ""} {addr ""} {data ""}} {
+proc Telemaster_upload {id addr data} {
 	upvar #0 Telemaster_config config
 	upvar #0 Telemaster_info info
 	
-	# If no identifier argument has been passed, use the value in the panel.
-	if {$id == ""} {
-		set id $info(config_id)
-	}
-	
-	# If no address argment has been passed, use the value in the panel.
-	if {$addr == ""} {
-		set addr $info(config_addr)
-	}
-	
-	# If no data argument has been passed, return.
+	# If no data has been passed, return.
 	if {$data == ""} {
 		Telemaster_print "ERROR: No data supplied."
 		return ""

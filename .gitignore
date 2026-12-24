@@ -15,7 +15,7 @@ _CodeSignature/
 /Build/*.exe
 
 # Transient Tcl Scripts and Generated Files
-/Tools/Data/*.tcl
+/Tools/Data/*
 /Scripts/Toolmaker.tcl
 /Scripts/Packages/pkgIndex.tcl
 /Scripts/Configuration/*.tcl
