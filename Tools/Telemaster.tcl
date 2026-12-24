@@ -34,7 +34,7 @@ proc Telemaster_init {} {
 	set config(driver_socket) "8"
 	set config(mux_socket) "1"
 	set config(default_id) "AA55"
-	set config(multicast_id) "FFFF"
+	set info(multicast_id) "FFFF"
 	
 	# Device parameters.
 	set info(runtime_tick_s) "512"
@@ -104,9 +104,18 @@ proc Telemaster_init {} {
 	set config(aux_show) "0"
 	set config(aux_color) "orange"
 	set info(time_format) {%d-%b-%Y %H:%M:%S}
+	
+	# Colors.
+	set info(calibrator_color) "red"
+	set info(reboot_color) "brown"
+	set info(flash_color) "orange"
+	set info(zon_color) "green"
+	set info(zoff_color) "black"
+	set info(query_color) "black"
+	set info(configurator_color) "black"
 
 	# Configurator panel controls.
-	set info(config_id) "FFFF"
+	set info(config_id) $info(multicast_id)
 	set info(config_ver) "0"
 	set config(config_file) "~/Desktop/Config.txt"
 	set info(nvm_pagelen) "16"
@@ -117,7 +126,7 @@ proc Telemaster_init {} {
 	set info(calibrator_keyfile) [file join \
 		[file dirname $info(settings_file_name)] \
 		Telemaster_Enable_Calibrator.txt]
-	set info(calib_id) "FFFF"	
+	set info(calib_id) $config(default_id)
 	set config(calib_file) "~/Desktop/Calib.txt"
 	set info(calib_addr) "0x0000"
 	set info(calib_ew) $info(window).calibew
@@ -180,7 +189,7 @@ proc Telemaster_transmit {id commands} {
 	# and returns two decimal numbers giving the decimal values of the two bytes
 	# that make up either the specific identifier or the wild card identifier.
 	set id [string trim $id]
-	if {$id == "*"} {set id $config(multicast_id)}
+	if {$id == "*"} {set id $info(multicast_id)}
 	if {[regexp {([0-9A-Fa-f]{2})([0-9A-Fa-f]{2})} $id match b1 b2]} {
 		set commands "[expr 0x$b1] [expr 0x$b2] $commands"
 	} else {
@@ -397,7 +406,7 @@ proc Telemaster_identify {} {
 	Telemaster_print "Sending identification command."
 
 	# Transmit commands to multicast address.
-	Telemaster_transmit $config(multicast_id) $commands
+	Telemaster_transmit $info(multicast_id) $commands
 	
 	# Set state variable.
 	set info(state) "Idle"
@@ -760,24 +769,13 @@ proc Telemaster_draw_list {} {
 		set info(dev$n\_state) $ff.id
 		LWDAQ_set_bg $info(dev$n\_state) $config(toff_color)
 		
-		foreach {a c} {Reboot red \
-				Flash orange \
-				Zon green \
-				Zoff black \
-				Query black \
-				Configurator black} {
+		foreach {a} {Reboot Flash Zon Zoff Query Configurator} {
 			set b [string tolower $a]
-			button $ff.$b -text $a -padx $padx -fg $c -command \
+			button $ff.$b -text $a -padx $padx -fg $info($b\_color) -command \
 				[list LWDAQ_post "Telemaster_$b $n" front]
 			pack $ff.$b -side left -expand 1
 		}
 
-		if {[file exists $info(calibrator_keyfile)]} {
-			button $ff.calibrator -text "Calibrator" -padx $padx -fg $c -command \
-				[list LWDAQ_post "Telemaster_calibrator $n" front]
-			pack $ff.calibrator -side left -expand 1
-		}
-	
 		foreach {a c} {version 3} {
 			label $ff.l$a -text "$a\:" -fg $config(label_color)
 			entry $ff.$a -textvariable Telemaster_info(dev$n\_$a) -width $c
@@ -1663,14 +1661,10 @@ proc Telemaster_edit {{caller "config"}} {
 # the NVM address to which the calibration will be uploaded, so we can use it to
 # calibrate, or to upload an arbitrary configuration file to any device.
 #
-proc Telemaster_calibrator {n} {
+proc Telemaster_calibrator {} {
 	upvar #0 Telemaster_config config
 	upvar #0 Telemaster_info info
 	
-	# Find the identifier and version of the device we want to configure.
-	set id [set info(dev$n\_id)]
-	set info(calib_id) $id
-
 	# If a matching configurator window exists, raise it and return. We have
 	# changed the calibration device identifier already to match the device for
 	# which we pressed the Calibrator button.
@@ -1693,13 +1687,15 @@ proc Telemaster_calibrator {n} {
 	label $f.addrl -text "Destination Address (hex or decimal):"
 	entry $f.addre -textvariable Telemaster_info(calib_addr) -width 8
 	pack $f.addrl $f.addre -side left -expand 1
-	button $f.reboot -text "Reboot Target" -command \
-		[list LWDAQ_post [list Telemaster_transmit $info(calib_id) $info(op_reset)]]
-	pack $f.reboot -side left -expand 1
 	
 	# Choose and Save calibration file buttons.
 	set f [frame $w.files]
 	pack $f -side top -fill x
+	button $f.reboot -text "Reboot Target" -command {
+		LWDAQ_post [list Telemaster_transmit \
+			$Telemaster_info(calib_id) $Telemaster_info(op_reset)]
+	}
+	pack $f.reboot -side left -expand 1
 	button $f.upload -text "Upload Calibration to Target" -command \
 		[list Telemaster_calibrator_upload]
 	pack $f.upload -side left -expand 1
@@ -1901,6 +1897,12 @@ proc Telemaster_open {} {
 		pack $f.$b -side left -expand 1
 	}
 	
+	if {[file exists $info(calibrator_keyfile)]} {
+		button $f.calibrator -text "Calibrator" -fg $info(calibrator_color) -command \
+			[list LWDAQ_post "Telemaster_calibrator" front]
+		pack $f.calibrator -side left -expand 1
+	}
+
 	if {[llength $info(dev_list)] == 0} {
 		Telemaster_add_device
 	} else {
