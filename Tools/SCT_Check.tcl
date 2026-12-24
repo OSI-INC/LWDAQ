@@ -24,7 +24,7 @@ proc SCT_Check_init {} {
 	upvar #0 SCT_Check_info info
 	upvar #0 SCT_Check_config config
 	
-	LWDAQ_tool_init "SCT_Check" "2.7"
+	LWDAQ_tool_init "SCT_Check" "2.8"
 	if {[winfo exists $info(window)]} {return ""}
 	
 	package require ASG
@@ -48,8 +48,8 @@ proc SCT_Check_init {} {
 	set config(sweep_flo) "1"
 	set config(sweep_fhi) "1000"
 	set config(sweep_time) "2"
-
-	set config(min_num_clocks) "64"
+	set config(sweep_factor) "1.5"
+	set config(min_num_clocks) "128"
 	set config(max_num_clocks) "1024"
 	set config(min_id) "1"
 	set config(max_id) "254"
@@ -64,20 +64,14 @@ proc SCT_Check_init {} {
 		20 40 100 200 400 1000"
 	set config(frequencies_wrt_sps) "0.13 0.15 0.17 0.19 0.21 0.23\
 		0.27 0.29 0.31 0.33 0.35 0.37 0.39 0.41 0.43 0.45 0.49 0.55 0.57"
-	set config(min_num_clocks_2048) 32
 	set config(en_2048) 0
-	set config(min_num_clocks_1024) 32
 	set config(en_1024) 0
-	set config(min_num_clocks_512) 32
 	set config(en_512) 0
-	set config(min_num_clocks_256) 64
-	set config(en_256) 0
-	set config(min_num_clocks_128) 64
+	set config(en_256) 1
 	set config(en_128) 0
-	set config(min_num_clocks_64) 128
 	set config(en_64) 0
 	set config(frequencies) $config(frequencies_shared)
-	set config(min_num_clocks) $config(min_num_clocks_512)
+	set config(en_sweep) 0
 	
 	set config(label_color) "green"
 
@@ -95,18 +89,27 @@ proc SCT_Check_set_frequencies {{print 0}} {
 	upvar #0 SCT_Check_config config
 	upvar #0 SCT_Check_info info
 	
-	set frequencies $config(frequencies_shared)
-	set config(min_num_clocks) 32
+	set frequencies [list]
 	foreach sps $config(sample_rates) {
 		if {$config(en_$sps)} {
 			foreach ratio $config(frequencies_wrt_sps) {
-				lappend frequencies [format %.0f [expr $ratio * $sps]]
-			}
-			if {$config(min_num_clocks_$sps) > $config(min_num_clocks)} {
-				set config(min_num_clocks) $config(min_num_clocks_$sps)
+				lappend frequencies [format %.2f [expr $ratio * $sps]]
 			}
 		}
 	}
+	if {[llength $frequencies] > 0} {
+		set frequencies [concat $frequencies $config(frequencies_shared)]
+	}
+	
+	if {$config(en_sweep)} {
+		for {set f $config(sweep_flo)} \
+			{$f <= $config(sweep_fhi)} \
+			{set f [expr $f * $config(sweep_factor)]} {
+			lappend frequencies [format %.2f $f]
+		}
+		lappend frequencies [format %.2f $config(sweep_fhi)]
+	}
+
 	set frequencies [lsort -increasing -real $frequencies]
 	set config(frequencies) [list]
 	set previous "-1"
@@ -362,6 +365,7 @@ proc SCT_Check_print {} {
 			LWDAQ_print -nonewline $info(text) "$a\t"
 		}
 		LWDAQ_print $info(text)
+		LWDAQ_support
 	}
 	return ""
 }
@@ -442,7 +446,7 @@ proc SCT_Check_open {} {
 		pack $f.l$b $f.e$b -side left -expand yes
 	}
 		
-	label $f.lgip -text "FGIP:" -fg $config(label_color)
+	label $f.lgip -text "ASGIP:" -fg $config(label_color)
 	entry $f.egip -textvariable SCT_Check_config(gen_ip) -width 16
 	pack $f.lgip $f.egip -side left -expand yes
 
@@ -492,12 +496,17 @@ proc SCT_Check_open {} {
 
 	button $f.lfset -text "Set Frequencies" -command {SCT_Check_set_frequencies 1}
 	pack $f.lfset -side left -expand yes
-	
-	label $f.spsl -text "Sample Rates:" -fg $config(label_color)
-	pack $f.spsl -side left -expand yes
 	foreach sps $config(sample_rates) {
 		checkbutton $f.sps$sps -text $sps -variable SCT_Check_config(en_$sps)
 		pack $f.sps$sps -side left -expand yes
+	}
+	checkbutton $f.lfsweep -text "Sweep" -variable SCT_Check_config(en_sweep)
+	pack $f.lfsweep -side left -expand yes
+	foreach {a b} {"Sweep_Factor" sweep_factor \
+			"Min_Num_Clocks" min_num_clocks} {
+		label $f.l$b -text "$a\:" -fg $config(label_color)
+		entry $f.e$b -textvariable SCT_Check_config($b) -width 4
+		pack $f.l$b $f.e$b -side left -expand yes
 	}
 		
 	set info(text) [LWDAQ_text_widget $w 90 20]
@@ -518,17 +527,17 @@ analog signal generator to measure the frequency response and battery voltages
 of SCTs during and after assembly and encapsulation. We use the tool to produce
 rapid frequency sweeps that allow us to see the approximate frequency response
 of a transmitter prior to encapsulation or during accelerated aging. We use the
-Measure button to produce plots of gain versus frequency for permanent and
-detailed records of the frequency response. The signal generator is either an
-A3050 or A3052 Analog Signal Generator. The receiver must be one of our LWDAQ
-telemetry receivers, such as the A3027E Octal Data Receiver, A3038C Animal
-Location Tracker (ALT), or A3042 Telemetry Control Box (TCB). The tool uses the
-ASG (Analog Signal Generator) package to configure the analog signal generator.
-The tool uses the Receiver Instrument to download telemetry signals from the
-receiver.
+Measure button to produce detailed plots of gain versus frequency for permanent
+records of the frequency response of encapsulated telemetry devices prior to
+shipping. The signal generator is either an A3050 or A3052 Analog Signal
+Generator. The receiver can be any of our telemetry receivers, including the
+A3018, A3027, A3038, or A3042. The tool uses the ASG (Analog Signal Generator)
+package to configure the analog signal generator. It uses the Receiver
+Instrument to download telemetry signals from the telemetry receiver.
 
 NOTE: The SCT Check tool assumes that we have terminated the coaxial cables
-carrying the analog signals with fifty-Ohm resistors.
+carrying the analog signals from the analog signal generator, and that these
+cables are terminated with fifty-Ohm resistors.
 
 Measure: Start a detailed measurement of frequency response. We will go through
 all the frequencies defined for the measurement, starting with the lowest
@@ -589,7 +598,7 @@ Hertz.
 
 Sweep_Time: The duration of a "sweep" type waveform, in seconds.
 
-FGIP: The function generator IP address.
+ASGIP: The function generator IP address.
 
 RXIP: The telemetry receiver IP address. If we are using an ODR, we must also specify
 the driver socket into which we have plugged the ODR. By default we use socket
@@ -610,8 +619,8 @@ number with its partners in a production batch.
 Signals: The SCT telemetry channels for which we want to measure sweep response
 or battery voltage.
 
-Detect Button: Press this button to auto-detect available SCT telemetry signals.
-The tool will use the Receiver Instrument to populate the signals entry with all
+Detect: Press this button to auto-detect available SCT telemetry signals. The
+tool will use the Receiver Instrument to populate the signals entry with all
 available channels.
 
 Glitch: Value for glitch filter to apply to telemetry signals before measuring
@@ -621,16 +630,30 @@ of height 1000 or greater, where the 1000 is in units of sixteen-bit ADC counts.
 
 Frequencies: The frequencies at which we will measure SCT gain during a sweep.
 
-Set Frequencies: Generate a list of frequencies for a sweep. We begin with the
-shared frequencies in frequencies_shared. We add a series of frequencies for
-each sample rate enabled by the sample rate checkboxes. We print the frequencies
-to the screen so that we can cut and paste them into a spreadsheet.
+Set Frequencies: Generate a list of frequencies. Include values suitable for
+obtaining a detailed plot of frequency response for all sample rates that have
+been selected by check boxes. If the sweep box is checked, add frequencies
+starting with the signal generator Sweep Lo and ending with Sweep Hi,
+calculating intermediate frequencies by scaling by the sweep factor. Print the
+frequencies to the screen so that we can cut and paste them into a spreadsheet.
 
 Sample Rates: A series of checkboxes that turn on detailed measurement around
 the corner frequency of SCT filters with various sample rates. When we check the
 256 box, we add to our sweep the frequencies that will give us a good plot of
 the SCT's low-pass filter near its corner frequency of 80 Hz. Check multiple
 boxes to measure in detail around multiple corner frequencies.
+
+Sweep Factor: The factor we use to multiply one frequency to get the next in a
+set of frequencies enabled by the Sweep checkbox. If Sweep Lo is 1 Hz and Sweep
+Hi is 1000 Hz, the frequencies will be 1, 2, 8, 16, 32, 64, 128, 256, 512, and
+1000 Hz. We always include Sweep Hi at the end, regardless of what the sweep
+factor gives us.
+
+Min Num Clocks: The minimum interval length we will use to measure amplitude,
+regardless of frequency. We express the interval length in units of telemetry
+clock message ticks. The clock message frequency is 128 Hz, so a value of 128
+here means the minimum time we spend measuring the amplitude of any frequency is
+one second.
 
 Copyright (C) 2024-2026, Kevan Hashemi, Open Source Instruments Inc.
 
