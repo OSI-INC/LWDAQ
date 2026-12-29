@@ -26,7 +26,7 @@ proc Telemaster_init {} {
 	upvar #0 Telemaster_config config
 	global LWDAQ_Info LWDAQ_Driver
 	
-	LWDAQ_tool_init "Telemaster" "1.14"
+	LWDAQ_tool_init "Telemaster" "1.16"
 	if {[winfo exists $info(window)]} {return ""}
 	
 	# Communication parameters.
@@ -1070,18 +1070,18 @@ proc Telemaster_A3054_defaults {} {
 	upvar #0 Telemaster_config config
 	upvar #0 Telemaster_info info
 	
-	if {[info exists info(A3054_initialized)]} {return}
+	if {[info exists info(A3054_initialized)]} {return ""}
 	set info(A3054_initialized) "1"
 	set info(A3054_coupling) "DC"
-	set info(A3054_base) "16"
+	set info(A3054_signals) {x1 x2 x3 x4 acc_x acc_y acc_z temperature}
+	set info(A3054_adc_rates) {Off 64 128 256 512 1024}
+	set info(A3054_acc_rates) {Off 32 64 128 256}
+	set info(A3054_temp_rates) {Off 32 64 128 256 512 1024}
 	set info(A3054_impedance) "Off"
 	set info(A3054_imp_initial) "0"
 	set info(A3054_temperature_channel) "8"
 	set info(A3054_temperature_rate) "Off"
 	set info(A3054_temperature_measure) "8"
-	set info(A3054_nvm_channel) "2"
-	set info(A3054_nvm_rate) "Off"
-	set info(A3054_nvm_address) "0"
 	foreach {i channel} "1 1 2 2 3 3 4 4" {
 		set info(A3054_x${i}_channel) $channel
 		set info(A3054_x${i}_rate) "64"
@@ -1089,13 +1089,43 @@ proc Telemaster_A3054_defaults {} {
 	set info(A3054_acc_x_channel) "5"
 	set info(A3054_acc_y_channel) "6"
 	set info(A3054_acc_z_channel) "7"
-	set info(A3054_acc_rate) "Off"
+	foreach axis {x y z} {
+		set info(A3054_acc_${axis}_rate) "Off"
+	}
 	set info(A3054_acc_mode) "Sleep"
 	set info(A3054_acc_range) "2g"
 	set info(A3054_acc_odr) "800"
 	set info(A3054_acc_osr) "0"
 	set info(A3054_acc_filter) "0.45-ODR"
 	set info(A3054_acc_source) "Filter"
+	return ""
+}
+
+# Edit a channel number and transmit rate for each signal in the table.
+proc Telemaster_A3054_channels {a signals labels rates} {
+	set t [frame $a.table]
+	pack $t -fill x
+	foreach {c title} {0 Input 1 Channel 2 SPS} {
+		grid [label $t.h$c -text $title] -row 0 -column $c
+	}
+	set i 0
+	foreach signal $signals label $labels {
+		incr i
+		grid [label $t.l$i -text $label] -row $i -column 0
+		grid [entry $t.e$i -width 6 -textvariable \
+			Telemaster_info(A3054_${signal}_channel)] \
+			-row $i -column 1
+		set m [menubutton $t.m$i -width 7 -relief raised -indicatoron 1 \
+			-textvariable Telemaster_info(A3054_${signal}_rate)]
+		menu $m.menu -tearoff 0
+		$m configure -menu $m.menu
+		foreach v $rates {
+			$m.menu add radiobutton -label $v -value $v \
+				-variable Telemaster_info(A3054_${signal}_rate)
+		}
+		grid $m -row $i -column 2
+	}
+	return ""
 }
 
 #
@@ -1117,33 +1147,14 @@ proc Telemaster_A3054_panel {f} {
 	pack $a -fill x
 	Telemaster_menu $a coupling "Coupling" \
 		Telemaster_info(A3054_coupling) "AC DC"
-	set t [frame $a.table]
-	pack $t -fill x
-	foreach {c title} {0 Input 1 Channel 2 SPS} {
-		grid [label $t.h$c -text $title] -row 0 -column $c
-	}
-	foreach i {1 2 3 4} {
-		grid [label $t.l$i -text X$i] -row $i -column 0
-		grid [entry $t.e$i -width 6 -textvariable \
-			Telemaster_info(A3054_x${i}_channel)] \
-			-row $i -column 1
-		set m [menubutton $t.m$i -width 7 -relief raised -indicatoron 1 \
-			-textvariable Telemaster_info(A3054_x${i}_rate)]
-		menu $m.menu -tearoff 0
-		$m configure -menu $m.menu
-		foreach v {Off 64 128 256 512 1024} {
-			$m.menu add radiobutton -label $v -value $v \
-				-variable Telemaster_info(A3054_x${i}_rate)
-		}
-		grid $m -row $i -column 2
-	}
-	
+	Telemaster_A3054_channels $a {x1 x2 x3 x4} {X1 X2 X3 X4} $info(A3054_adc_rates)
+
 	set a [labelframe $left.temperature -text "Temperature"]
 	pack $a -fill x
 	Telemaster_entry $a tc "Temperature channel" \
 		Telemaster_info(A3054_temperature_channel)
 	Telemaster_menu $a tr "Temperature SPS" \
-		Telemaster_info(A3054_temperature_rate) "Off 32"
+		Telemaster_info(A3054_temperature_rate) $info(A3054_temp_rates)
 	Telemaster_entry $a tm "Measure x 250 ms" \
 		Telemaster_info(A3054_temperature_measure)
 
@@ -1160,8 +1171,6 @@ proc Telemaster_A3054_panel {f} {
 		Telemaster_info(A3054_acc_mode) "Sleep Low-Power Normal"
 	Telemaster_menu $a range {Dynamic range} \
 		Telemaster_info(A3054_acc_range) "2g 4g 8g 16g"
-	Telemaster_menu $a rate "Transmit Rate (SPS)" \
-		Telemaster_info(A3054_acc_rate) "Off 32 64 128 256 512"
 	Telemaster_menu $a odr {Normal-mode ODR (Hz)} \
 		Telemaster_info(A3054_acc_odr) "12.5 25 50 100 200 400 800"
 	Telemaster_menu $a osr "Oversampling (0-3)" \
@@ -1171,21 +1180,8 @@ proc Telemaster_A3054_panel {f} {
 	Telemaster_menu $a source "Output Data Source" \
 		Telemaster_info(A3054_acc_source) \
 		"Filter 100-Hz 100-Hz+1-Hz"
-	foreach axis {x y z} {
-		Telemaster_entry $a $axis \
-			"[string toupper $axis] channel (0=off)" \
-			Telemaster_info(A3054_acc_${axis}_channel)
-	}
+	Telemaster_A3054_channels $a {acc_x acc_y acc_z} {X Y Z} $info(A3054_acc_rates)
 
-	set a [labelframe $right.nvm -text {NVM}]
-	pack $a -fill x
-	Telemaster_entry $a nc {NVM channel} \
-		Telemaster_info(A3054_nvm_channel)
-	Telemaster_menu $a nr {NVM SPS} \
-		Telemaster_info(A3054_nvm_rate) {Off 1024}
-	Telemaster_entry $a na {NVM start address} \
-		Telemaster_info(A3054_nvm_address)
-		
 	return ""
 }
 
@@ -1225,84 +1221,130 @@ proc Telemaster_addr_test {s label} {
 }
 
 #
-# Telemaster_rate_test checks to see if a telemetry transmission rate is valid.
-#
-proc Telemaster_rate_test {s} {
- 	upvar #0 Telemaster_config config
+# The rate menus and the file codec use the same allowed rates.
+proc Telemaster_A3054_rates {signal} {
 	upvar #0 Telemaster_info info
-	
-   if {$s eq "Off"} {return 0}
-	if {$s ni {32 64 128 256 512 1024}} {
-		error "Invalid transmit rate: $s"
+
+	switch -glob $signal {
+		x[1-4] {set rates $info(A3054_adc_rates)}
+		acc_* {set rates $info(A3054_acc_rates)}
+		temperature {set rates $info(A3054_temp_rates)}
 	}
-	return $s
+	return $rates
 }
 
-#
-# Telemaster_period_test checks that a transmit sample rate is an integral
-# submultiple of 1024 SPS. Base period is 1024 / maximum enabled rate. Channel
-# period is maximum rate / channel rate. Zero disables a channel.
-#
-proc Telemaster_period_test {rate maxrate} {
-	upvar #0 Telemaster_config config
-	upvar #0 Telemaster_info info
-	
-	if {$rate == 0} {return 0}
-	return [expr {$maxrate / $rate}]
+# Assign transmit indices in units of MCK ticks. The longest transmit
+# period contains a whole number of cycles of every enabled signal.
+proc Telemaster_A3054_schedule {periods} {
+	set cycle [tcl::mathfunc::max 1 {*}$periods]
+	set messages [lrepeat $cycle 0]
+	set reads [lrepeat $cycle 0]
+	set indices [lrepeat [llength $periods] 0]
+
+	foreach period [lsort -integer -unique $periods] {
+		if {!$period} {continue}
+		set signals [lsearch -all -exact $periods $period]
+		set distinct [expr {min($period,[llength $signals])}]
+		set ordinal 0
+		foreach signal $signals {
+			set axis [expr {$signal >= 4 && $signal <= 6}]
+
+			# Start evenly spaced for equal-rate signals. Try every phase,
+			# scoring the busiest affected tick and then the total load.
+			set preferred [expr {($ordinal % $distinct)*$period/$distinct}]
+			incr ordinal
+			set candidates {}
+			for {set n 0} {$n < $period} {incr n} {
+				set phase [expr {($preferred+$n) % $period}]
+				set peakReads 0
+				set peakMessages 0
+				set totalReads 0
+				set totalMessages 0
+				for {set t $phase} {$t < $cycle} {incr t $period} {
+					if {$axis} {
+						set r [lindex $reads $t]
+						set peakReads [expr {max($peakReads,$r)}]
+						incr totalReads $r
+					}
+					set m [lindex $messages $t]
+					set peakMessages [expr {max($peakMessages,$m)}]
+					incr totalMessages $m
+				}
+				lappend candidates [list $peakReads $peakMessages $totalReads $totalMessages $phase]
+			}
+			# Stable sorts put peak I2C load first, peak telemetry load
+			# second, and retain the preferred phase for equal scores.
+			foreach column {3 2 1 0} {
+				set candidates [lsort -integer -index $column $candidates]
+			}
+			set phase [lindex $candidates 0 4]
+			lset indices $signal [expr {$phase+1}]
+			for {set t $phase} {$t < $cycle} {incr t $period} {
+				lset messages $t [expr {[lindex $messages $t]+1}]
+				if {$axis} {lset reads $t [expr {[lindex $reads $t]+1}]}
+			}
+		}
+	}
+
+	# Each TMP117 acquisition adds two transactions on a single tick.
+	# Its interval is a multiple of 256 ticks, hence also of the cycle.
+	# A small timer preload advances the first read by that many ticks.
+	set timer 0
+	set tempPeriod [lindex $periods 7]
+	if {$tempPeriod} {
+		set candidates {}
+		for {set advance 0} {$advance < $cycle} {incr advance} {
+			set t [expr {$cycle-1-$advance}]
+			set wait [expr {([lindex $indices 7]-1-$t) % $tempPeriod}]
+			lappend candidates [list [lindex $reads $t] [lindex $messages $t] $wait $advance]
+		}
+		foreach column {2 1 0} {
+			set candidates [lsort -integer -index $column $candidates]
+		}
+		set timer [lindex $candidates 0 3]
+	}
+	set schedule [list $indices $timer]
+	return $schedule
 }
 
 #
 # Telemaster_A3054_config combines the configuration values in the A3054_*
-# parameters into a string of lines with byte values followed by comments. This
-# string is ready for the configure device command.
+# parameters into the 64 configuration bytes used by Save and Upload.
 #
 proc Telemaster_A3054_config {} {
 	upvar #0 Telemaster_config config
 	upvar #0 Telemaster_info info
 	
 	set b [lrepeat 64 0]
-	lset b 0 0x56
-	lset b 1 0x78
-	lset b 9 1
-	lset b 11 [expr {$info(A3054_coupling) eq "DC" ? 1 : 0}]
-	set rates {}
-	foreach i {1 2 3 4} {
-		set rate($i) [Telemaster_rate_test $info(A3054_x${i}_rate)]
-		if {$rate($i) > 0} {lappend rates $rate($i)}
-		set ch($i) [Telemaster_byte_test $info(A3054_x${i}_channel) "X$i channel"]
-		if {$rate($i) == 0} {
-			set shift $info(A3054_disabling_shift)
-		} else {
-			set shift 0
-			for {set r $rate($i)} {$r > 64} {set r [expr {$r/2}]} {incr shift}
+	lset b 0 0x87
+	lset b 1 0x65
+	lset b 35 [expr {$info(A3054_coupling) eq "DC"}]
+	set periods {}
+	set offset 8
+	foreach signal $info(A3054_signals) {
+		set rate $info(A3054_${signal}_rate)
+		set allowed [Telemaster_A3054_rates $signal]
+		if {$rate ni $allowed} {error "Invalid $signal transmit rate $rate"}
+		set channel [Telemaster_byte_test $info(A3054_${signal}_channel) "$signal channel"]
+		set period 0
+		if {$rate ne "Off" && $channel != 0} {set period [expr {1024 / $rate}]}
+		lset b $offset $channel
+		lset b [expr {$offset+1}] $period
+		lappend periods $period
+		incr offset 3
+	}
+
+	# Shift each ADC so its accumulated samples fill the 18-bit sum.
+	foreach i {0 1 2 3} {
+		set period [lindex $periods $i]
+		set shift $info(A3054_disabling_shift)
+		if {$period} {
+			set shift [lsearch -exact {16 8 4 2 1} $period]
+			if {[info exists info(A3054_loaded_periods)] && $period == [lindex $info(A3054_loaded_periods) $i]} {
+				set shift [lindex $info(A3054_loaded_shifts) $i]
+			}
 		}
-		lset b [expr {11+$i}] $shift
-	}
-	set accrate [Telemaster_rate_test $info(A3054_acc_rate)]
-	set axischannels {}
-	foreach axis {x y z} {
-		lappend axischannels [Telemaster_byte_test \
-			$info(A3054_acc_${axis}_channel) "Accelerometer $axis channel"]
-	}
-	if {$accrate > 0 && [llength [lsearch -all -not -exact $axischannels 0]] > 0} {
-		lappend rates $accrate
-	}
-	set trate [Telemaster_rate_test $info(A3054_temperature_rate)]
-	set nrate [Telemaster_rate_test $info(A3054_nvm_rate)]
-	set tc [Telemaster_byte_test $info(A3054_temperature_channel) {Temperature channel}]
-	set nc [Telemaster_byte_test $info(A3054_nvm_channel) {NVM channel}]
-	if {$trate > 0} {lappend rates $trate}
-	if {$nrate > 0} {lappend rates $nrate}
-	if {[llength $rates] == 0} {set rates {32}}
-	set maxrate [tcl::mathfunc::max {*}$rates]
-	set base [expr {1024 / $maxrate}]
-	lset b 10 $base
-	set info(A3054_base) $base
-	foreach i {1 2 3 4} {
-		set offset [expr {16+3*($i-1)}]
-		lset b $offset $ch($i)
-		lset b [expr {$offset+1}] [Telemaster_period_test $rate($i) $maxrate]
-		lset b [expr {$offset+2}] 1
+		lset b [expr {36+$i}] $shift
 	}
 	set mask 128
 	if {$info(A3054_impedance) ne "Off"} {
@@ -1311,20 +1353,25 @@ proc Telemaster_A3054_config {} {
 		if {$n < 0} {error "Invalid impedance interval"}
 		set mask [expr {(1 << ($n+1))-1}]
 	}
-	lset b 28 $mask
-	lset b 29 $info(A3054_imp_initial)
-	lset b 32 $tc
-	lset b 33 [Telemaster_period_test $trate $maxrate]
-	lset b 34 1
-	lset b 35 [Telemaster_byte_test $info(A3054_temperature_measure) \
-		{Temperature measure period} 1 255]
-	foreach {offset channel} {40 x 41 y 42 z} {
-		lset b $offset [Telemaster_byte_test \
-			$info(A3054_acc_${channel}_channel) "Accelerometer $channel channel"]
+	lset b 40 $mask
+	lset b 41 [Telemaster_byte_test $info(A3054_imp_initial) "Initial impedance measurement" 0 1]
+	set measure [Telemaster_byte_test $info(A3054_temperature_measure) "Temperature measure period" 1 255]
+	lset b 42 $measure
+	if {[info exists info(A3054_loaded_periods)] && $periods eq $info(A3054_loaded_periods)
+			&& $measure == $info(A3054_loaded_measure)} {
+		set indices $info(A3054_loaded_indices)
+		set timer $info(A3054_loaded_timer)
+	} else {
+		lassign [Telemaster_A3054_schedule $periods] indices timer
 	}
-	set anyaxis [expr {[lindex $b 40] != 0 || [lindex $b 41] != 0 || [lindex $b 42] != 0}]
-	lset b 43 [expr {$anyaxis ? [Telemaster_period_test $accrate $maxrate] : 0}]
-	lset b 44 1
+	set offset 10
+	foreach index $indices {
+		lset b $offset $index
+		incr offset 3
+	}
+	lset b 43 [expr {$timer >> 8}]
+	lset b 44 [expr {$timer & 255}]
+
 	set modes [dict create Sleep 0 Low-Power 1 Normal 2]
 	set ranges [dict create {2g} 0 {4g} 1 {8g} 2 {16g} 3]
 	set odrs [dict create 12.5 5 25 6 50 7 100 8 200 9 400 10 800 11]
@@ -1334,17 +1381,20 @@ proc Telemaster_A3054_config {} {
 	set odr [dict get $odrs $info(A3054_acc_odr)]
 	set osr [Telemaster_byte_test $info(A3054_acc_osr) \
 		{Accelerometer oversampling} 0 3]
-	set fc [expr {$info(A3054_acc_filter) eq "0.24 ODR" ? 128 : 0}]
+	set fc [expr {$info(A3054_acc_filter) eq "0.24-ODR" ? 128 : 0}]
 	lset b 45 [expr {$mode | ($osr << 5) | $fc}]
 	lset b 46 [expr {$odr | ($osr << 4) | ($range << 6)}]
 	lset b 47 [expr {[dict get $sources $info(A3054_acc_source)] << 2}]
-	lset b 48 $nc
-	lset b 49 [Telemaster_period_test $nrate $maxrate]
-	lset b 50 1
-	set addr [Telemaster_addr_test $info(A3054_nvm_address) {NVM transmit address}]
-	if {$addr > 2047} {error "NVM address must be 0 to 2047"}
-	lset b 51 [expr {$addr >> 8}]
-	lset b 52 [expr {$addr & 255}]
+	# Preserve device register settings that the panel represents with a
+	# single control (for example, the two mode-specific OSR fields).
+	set controls [list $info(A3054_acc_mode) $info(A3054_acc_range) $info(A3054_acc_odr) \
+		$osr $info(A3054_acc_filter) $info(A3054_acc_source)]
+	if {[info exists info(A3054_loaded_controls)] && $controls eq $info(A3054_loaded_controls)} {
+		lassign $info(A3054_loaded_registers) c0 c1 c2
+		lset b 45 $c0
+		lset b 46 $c1
+		lset b 47 $c2
+	}
 	return $b
 }
 
@@ -1379,52 +1429,54 @@ proc Telemaster_A3054_load {} {
 			lappend b $n
 		}
 	}
-	if {[llength $b] != 64 || [lrange $b 0 1] ne {86 120}} {
-		Telemaster_print "WARNING: Expected 64 bytes with key 0x5678."
+	if {[llength $b] != 64 || [lindex $b 0] != 0x87 || [lindex $b 1] != 0x65} {
+		Telemaster_print "ERROR: Expected 64 configuration bytes with key 0x8765."
+		return ""
 	}
-	set base [lindex $b 10]
-	if {$base == 0} {
-		Telemaster_print "WARNING: Zero dispatch period."
-	}
-	set q(A3054_coupling) [lindex "AC DC" [lindex $b 11]]
-	if {$q(A3054_coupling) eq ""} {
-		Telemaster_print "WARNING: Invalid coupling."
-	}
-	foreach {name offset allowed} {x1 16 {64 128 256 512 1024} \
-		x2 19 {64 128 256 512 1024} \
-		x3 22 {64 128 256 512 1024} \
-		x4 25 {64 128 256 512 1024} \
-		temperature 32 {32} \
-		nvm 48 {1024} \
-		acc 42 {32 64 128 256 512} } {
-		set period [lindex $b [expr {$offset+1}]]
-		set r Off
-		if {$period != 0} {
-			set d [expr {$base*$period}]
-			if {1024 % $d != 0 || (1024/$d) ni $allowed} {
-				Telemaster_print "WARNING: Unsupported $name transmit period"
+	set q(A3054_coupling) [lindex {AC DC} [lindex $b 35]]
+	if {$q(A3054_coupling) eq ""} {error "Invalid ADC coupling"}
+	set offset 8
+	set periods {}
+	set indices {}
+	foreach signal $info(A3054_signals) {
+		lassign [lrange $b $offset [expr {$offset+2}]] channel period index
+		set rate Off
+		if {$period} {
+			set rate [expr {1024 / $period}]
+			set allowed [Telemaster_A3054_rates $signal]
+			if {1024 % $period || $rate ni $allowed || !$channel || $index < 1 || $index > $period} {
+				error "Invalid $signal telemetry record: $channel $period $index"
 			}
-			set r [expr {1024/$d}]
 		}
-		set q(A3054_${name}_rate) $r
-		if {$name ne "acc"} {set q(A3054_${name}_channel) [lindex $b $offset]}
+		set q(A3054_${signal}_rate) $rate
+		set q(A3054_${signal}_channel) $channel
+		lappend periods $period
+		lappend indices $index
+		incr offset 3
 	}
-	set mask [lindex $b 28]
+	set q(A3054_loaded_shifts) [lrange $b 36 39]
+	foreach shift $q(A3054_loaded_shifts) {
+		if {$shift ni {0 1 2 3 4 7}} {error "Invalid ADC shift $shift"}
+	}
+	set q(A3054_loaded_periods) $periods
+	set q(A3054_loaded_indices) $indices
+	set mask [lindex $b 40]
 	set q(A3054_impedance) Off
 	if {$mask != 128} {
 		set n [lsearch -exact {1 3 7 15 31 63 127 255} $mask]
 		if {$n < 0} {
-			Telemaster_print "WARNING: Unsupported impedance mask."
-			set q(A3054_impedance) 0
+			error "Invalid impedance mask $mask"
 		} else {
 			set q(A3054_impedance) [expr 1024 << $n]
 		}
 	}
-	set q(A3054_imp_initial) [lindex $b 29]
-	set q(A3054_temperature_measure) [lindex $b 35]
-	foreach {axis offset} {x 40 y 41 z 42} {
-		set q(A3054_acc_${axis}_channel) [lindex $b $offset]
-	}
+	set q(A3054_imp_initial) [Telemaster_byte_test [lindex $b 41] "Initial impedance measurement" 0 1]
+	set measure [Telemaster_byte_test [lindex $b 42] "Temperature measure period" 1 255]
+	set timer [expr {([lindex $b 43] << 8) | [lindex $b 44]}]
+	if {[lindex $periods 7] && $timer >= 256*$measure} {error "Invalid temperature timer"}
+	set q(A3054_temperature_measure) $measure
+	set q(A3054_loaded_measure) $measure
+	set q(A3054_loaded_timer) $timer
 	lassign [lrange $b 45 47] c0 c1 c2
 	set q(A3054_acc_mode) [lindex "Sleep Low-Power Normal" [expr $c0&3]]
 	set q(A3054_acc_range) [lindex "2g 4g 8g 16g" [expr $c1>>6]]
@@ -1438,22 +1490,21 @@ proc Telemaster_A3054_load {} {
 	set q(A3054_acc_source) [lindex "Filter 100-Hz 100-Hz+1-Hz Filter" \
 		[expr ($c2>>2)&3]]
 	if {$q(A3054_acc_mode) eq "" || $q(A3054_acc_odr) eq ""} {
-		Telemaster_print "WARNING: Unsupported accelerometer mode."
+		error "Unsupported accelerometer configuration"
 	}
 
-	set q(A3054_nvm_address) 0
-	if {[llength $b] >= 53} {
-		set q(A3054_nvm_address) [expr {([lindex $b 51] << 8) | [lindex $b 52]}]
-	}
-	
+	set q(A3054_loaded_registers) [list $c0 $c1 $c2]
+	set q(A3054_loaded_controls) [list $q(A3054_acc_mode) $q(A3054_acc_range) $q(A3054_acc_odr) \
+		$q(A3054_acc_osr) $q(A3054_acc_filter) $q(A3054_acc_source)]
+
 	Telemaster_print "Load complete, updating configuration panel."
 	array set info [array get q]
 	return $b
 }
 
 #
-# Telemaster_A3054_warnings generates warnings when passed a configuration string
-# that is not valid.
+# Telemaster_A3054_warnings generates warnings when passed an invalid
+# configuration string.
 #
 proc Telemaster_A3054_warnings {b} {
 	upvar #0 Telemaster_config config
@@ -1461,20 +1512,22 @@ proc Telemaster_A3054_warnings {b} {
 	
 	set warnings {}
 	set seen [dict create]
-	foreach {name ch period} "X1 16 17 X2 19 20 X3 22 23 X4 25 26 \
-			Temperature 32 33 Ax 40 43 Ay 41 43 Az 42 43 NVM 48 49" {
-		set c [lindex $b $ch]
-		if {![lindex $b $period] || ($name in {Ax Ay Az} && !$c)} {continue}
+	set offset 8
+	foreach name $info(A3054_signals) {
+		set c [lindex $b $offset]
+		set period [lindex $b [expr {$offset+1}]]
+		incr offset 3
+		if {!$period} {continue}
 		if {$c%16 in {0 15}} {
-			lappend warnings "$name: illegal channel $c"
+			lappend warnings "$name: illegal channel $c\."
 		}
 		if {[dict exists $seen $c]} {
-			lappend warnings "$name and [dict get $seen $c] share channel $c"
+			lappend warnings "$name and [dict get $seen $c] share channel $c\."
 		}
 		dict set seen $c $name
 	}
-	if {[lindex $b 43] && ([lindex $b 45]&3)==0} {
-		lappend warnings "Accelerometer telemetry enabled in sleep mode"
+	if {([lindex $b 21] || [lindex $b 24] || [lindex $b 27]) && ([lindex $b 45]&3)==0} {
+		lappend warnings "Accelerometer telemetry enabled in sleep mode."
 	}
 	return $warnings
 }
@@ -1490,19 +1543,18 @@ proc Telemaster_A3054_save {} {
 	set b [Telemaster_A3054_config]
 	set warnings [Telemaster_A3054_warnings $b]
 	if {[llength $warnings] > 0} {
-		Telemaster_print "ERROR: $warnings"
+		foreach warning $warnings {
+			Telemaster_print "ERROR: $warning"
+		}
 		return ""
 	}
-	set labels {Key-HI Key-LO Reserved Reserved Reserved Reserved \
-		Reserved Reserved Reserved Dispatch-index Dispatch-period \
-		DC-coupling X1-shift X2-shift X3-shift X4-shift X1-channel \
-		X1-period X1-index X2-channel X2-period X2-index X3-channel \
-		X3-period X3-index X4-channel X4-period X4-index Impedance-mask \
-		Initial-impedance Reserved Reserved Temp-channel Temp-period \
-		Temp-index Temp-measure-period Temp-timer-HI Temp-timer-LO \
-		Reserved Reserved Ax-channel Ay-channel Az-channel Acc-period \
-		Acc-index ACC_CONFIG0 ACC_CONFIG1 ACC_CONFIG2 NVM-channel \
-		NVM-period NVM-index NVM-address-HI NVM-address-LO}
+	set labels {Key-HI Key-LO Reserved Reserved Reserved Reserved Reserved Reserved}
+	foreach signal $info(A3054_signals) {
+		lappend labels $signal-channel $signal-period $signal-index
+	}
+	lappend labels Reserved Reserved Reserved DC-coupling X1-shift X2-shift X3-shift X4-shift \
+		Impedance-mask Initial-impedance Temp-measure-period Temp-timer-HI Temp-timer-LO \
+		ACC_CONFIG0 ACC_CONFIG1 ACC_CONFIG2
 	set fd [LWDAQ_put_file_name $config(config_file)]
 	if {$fd == ""} {return ""}
 	set config(config_file) $fd
@@ -1515,7 +1567,7 @@ proc Telemaster_A3054_save {} {
 		}
 	} finally {close $fd}
 	Telemaster_print "Saved panel configuration to\
-		[file tail $config(config_file)].\n" purple
+		[file tail $config(config_file)]."
 }
 
 #
@@ -1529,7 +1581,9 @@ proc Telemaster_A3054_upload {} {
 	set bytes [Telemaster_A3054_config]
 	set warnings [Telemaster_A3054_warnings $bytes]
 	if {[llength $warnings] > 0} {
-		Telemaster_print "ERROR: $warnings"
+		foreach warning $warnings {
+			Telemaster_print "ERROR: $warning"
+		}
 		return ""
 	}
 	Telemaster_print "Uploading configuration to\
