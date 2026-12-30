@@ -26,7 +26,7 @@ proc Telemaster_init {} {
 	upvar #0 Telemaster_config config
 	global LWDAQ_Info LWDAQ_Driver
 	
-	LWDAQ_tool_init "Telemaster" "1.17"
+	LWDAQ_tool_init "Telemaster" "1.18"
 	if {[winfo exists $info(window)]} {return ""}
 	
 	# Communication parameters.
@@ -1077,11 +1077,12 @@ proc Telemaster_A3054_defaults {} {
 	set info(A3054_adc_rates) {Off 64 128 256 512 1024}
 	set info(A3054_acc_rates) {Off 32 64 128 256}
 	set info(A3054_temp_rates) {Off 32 64 128 256 512 1024}
+	set info(A3054_temp_periods) {0.25 0.5 1 2 4 8 16}
 	set info(A3054_impedance) "Off"
 	set info(A3054_imp_initial) "0"
 	set info(A3054_temperature_channel) "8"
 	set info(A3054_temperature_rate) "Off"
-	set info(A3054_temperature_measure) "8"
+	set info(A3054_temperature_measure) "2"
 	foreach {i channel} "1 1 2 2 3 3 4 4" {
 		set info(A3054_x${i}_channel) $channel
 		set info(A3054_x${i}_rate) "64"
@@ -1143,29 +1144,29 @@ proc Telemaster_A3054_panel {f} {
 	set right [frame $f.right]
 	pack $left $right -side left -anchor n -padx 5
 	
-	set a [labelframe $left.analog -text "Analog inputs"]
+	set a [labelframe $left.analog -text "Biopotentials"]
 	pack $a -fill x
-	Telemaster_menu $a coupling "Coupling" \
+	Telemaster_menu $a coupling "Coupling (AC/DC)" \
 		Telemaster_info(A3054_coupling) "AC DC"
 	Telemaster_A3054_channels $a {x1 x2 x3 x4} {X1 X2 X3 X4} $info(A3054_adc_rates)
 
-	set a [labelframe $left.temperature -text "Temperature"]
+	set a [labelframe $left.temperature -text "Thermometer"]
 	pack $a -fill x
-	Telemaster_entry $a tc "Temperature channel" \
+	Telemaster_entry $a tc "Channel (1-254)" \
 		Telemaster_info(A3054_temperature_channel)
-	Telemaster_menu $a tr "Temperature SPS" \
+	Telemaster_menu $a tr "Transmit Rate (SPS)" \
 		Telemaster_info(A3054_temperature_rate) $info(A3054_temp_rates)
-	Telemaster_entry $a tm "Measure x 250 ms" \
-		Telemaster_info(A3054_temperature_measure)
+	Telemaster_menu $a tm "Measurement Period (s)" \
+		Telemaster_info(A3054_temperature_measure) $info(A3054_temp_periods)
 
-	set a [labelframe $left.imp -text {Impedance measurement}]
+	set a [labelframe $left.imp -text "Impedance"]
 	pack $a -fill x
-	Telemaster_menu $a period "Interval (s)" Telemaster_info(A3054_impedance) \
+	Telemaster_menu $a period "Period (s)" Telemaster_info(A3054_impedance) \
 		"Off 1024 2048 4096 8192 16384 32768 65536 131072"
 	pack [checkbutton $a.initial -text "Initial measurement" \
 		-variable Telemaster_info(A3054_imp_initial)] -anchor w		
 		
-	set a [labelframe $right.acc -text "BMA400 accelerometer"]
+	set a [labelframe $right.acc -text "Accelerometer"]
 	pack $a -fill x
 	Telemaster_menu $a mode "Power mode" \
 		Telemaster_info(A3054_acc_mode) "Sleep Low-Power Normal"
@@ -1355,7 +1356,12 @@ proc Telemaster_A3054_config {} {
 	}
 	lset b 40 $mask
 	lset b 41 [Telemaster_byte_test $info(A3054_imp_initial) "Initial impedance measurement" 0 1]
-	set measure [Telemaster_byte_test $info(A3054_temperature_measure) "Temperature measure period" 1 255]
+	# The panel uses seconds and configuration byte 42 counts quarter-seconds.
+	set seconds $info(A3054_temperature_measure)
+	if {$seconds ni $info(A3054_temp_periods)} {
+		error "Unsupported temperature measurement period: $seconds s"
+	}
+	set measure [expr {int(4*$seconds)}]
 	lset b 42 $measure
 	if {[info exists info(A3054_loaded_periods)] && $periods eq $info(A3054_loaded_periods)
 			&& $measure == $info(A3054_loaded_measure)} {
@@ -1476,7 +1482,11 @@ proc Telemaster_A3054_load {} {
 	set measure [Telemaster_byte_test [lindex $b 42] "Temperature measure period" 1 255]
 	set timer [expr {([lindex $b 43] << 8) | [lindex $b 44]}]
 	if {[lindex $periods 7] && $timer >= 256*$measure} {error "Invalid temperature timer"}
-	set q(A3054_temperature_measure) $measure
+	set seconds [format %g [expr {$measure/4.0}]]
+	if {$seconds ni $info(A3054_temp_periods)} {
+		error "Unsupported temperature measurement period: $seconds s"
+	}
+	set q(A3054_temperature_measure) $seconds
 	set q(A3054_loaded_measure) $measure
 	set q(A3054_loaded_timer) $timer
 	lassign [lrange $b 45 47] c0 c1 c2
