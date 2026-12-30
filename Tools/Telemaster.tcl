@@ -26,7 +26,7 @@ proc Telemaster_init {} {
 	upvar #0 Telemaster_config config
 	global LWDAQ_Info LWDAQ_Driver
 	
-	LWDAQ_tool_init "Telemaster" "1.16"
+	LWDAQ_tool_init "Telemaster" "1.17"
 	if {[winfo exists $info(window)]} {return ""}
 	
 	# Communication parameters.
@@ -1365,7 +1365,9 @@ proc Telemaster_A3054_config {} {
 		lassign [Telemaster_A3054_schedule $periods] indices timer
 	}
 	set offset 10
-	foreach index $indices {
+	# Older files may have a nonzero index for a disabled signal.
+	foreach index $indices period $periods {
+		if {!$period} {set index 0}
 		lset b $offset $index
 		incr offset 3
 	}
