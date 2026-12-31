@@ -1198,10 +1198,10 @@ proc Telemaster_A3054_defaults {} {
 	set info(A3054_acc_osr) "0"
 	set info(A3054_acc_filter) "0.45-ODR"
 	set info(A3054_acc_source) "Filter"
-	set info(A3054_I_Q) "45"
+	set info(A3054_I_Q) "50"
 	set info(A3054_I_Nx) "2.5"
 	set info(A3054_I_Rx) "0.080"
-	set info(A3054_Fa) "0.005"
+	set info(A3054_I_Fa) "0.005"
 	set info(A3054_I_Ra) "0.092"
 	set info(A3054_I_Ea) "5.0"
 	return ""
@@ -1569,7 +1569,7 @@ proc Telemaster_A3054_config {} {
 		$info(A3054_I_Q)
 		+ $info(A3054_I_Nx)*$Nx
 		+ $info(A3054_I_Rx)*$Rx
-		+ $info(A3054_Fa)*$Fa
+		+ $info(A3054_I_Fa)*$Fa
 		+ $info(A3054_I_Ra)*$Ra
 		+ $info(A3054_I_Ea)*($Fa > 0)
 	)}]
