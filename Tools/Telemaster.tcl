@@ -26,7 +26,7 @@ proc Telemaster_init {} {
 	upvar #0 Telemaster_config config
 	global LWDAQ_Info LWDAQ_Driver
 	
-	LWDAQ_tool_init "Telemaster" "1.18"
+	LWDAQ_tool_init "Telemaster" "1.19"
 	if {[winfo exists $info(window)]} {return ""}
 	
 	# Communication parameters.
@@ -66,6 +66,8 @@ proc Telemaster_init {} {
 	set info(at_ver) "5"
 	set info(at_runtime_h) "6"
 	set info(at_runtime_l) "7"
+	set info(at_charge_h) "8"
+	set info(at_charge_m) "9"
 	set info(saved_aux) ""
 
 	# Telemetry Command Operation Codes. We list all defined operation codes, not
@@ -130,10 +132,6 @@ proc Telemaster_init {} {
 	set config(calib_file) "~/Desktop/Calib.txt"
 	set info(calib_addr) "0x0000"
 	set info(calib_ew) $info(window).calibew
-	
-	# Device-specifigy configuration constants.
-	set info(A3054_disabling_shift) "7"
-	set info(A3054_config_addr) "0x0100"
 	
 	if {[file exists $info(settings_file_name)]} {
 		uplevel #0 [list source $info(settings_file_name)]
@@ -458,26 +456,29 @@ proc Telemaster_all {action} {
 }
 
 #
-# Telemaster_clear clears the version and run-time counter values in the
-# Telemasters in the list.
+# Telemaster_clear clears the version, run-time counter, and charge consumption
+# values in the Telemasters in the list.
 #
 proc Telemaster_clear {n} {
 	upvar #0 Telemaster_config config
 	upvar #0 Telemaster_info info
 
 	LWDAQ_set_bg $info(dev$n\_state) $config(toff_color)
-	set info(dev$n\_runtime_l) "0"
 	set info(dev$n\_runtime_h) "0"
+	set info(dev$n\_runtime_l) "0"
+	set info(dev$n\_charge_h) "0"
+	set info(dev$n\_charge_m) "0"
 	set info(dev$n\_days) "?"	
+	set info(dev$n\_uAd) "?"
 	set info(dev$n\_version) "?"	
 
 	return ""
 }
 
 #
-# Telemaster_runtime takes the low and high bytes of a device's
-# runtime counter and combines them to create a run time value in days
-# for display in the device list.
+# Telemaster_runtime takes the low and high bytes of a device's runtime counter
+# and combines them to create a run time value in days for display in the device
+# list.
 #
 proc Telemaster_runtime {n} {
 	upvar #0 Telemaster_config config
@@ -492,6 +493,24 @@ proc Telemaster_runtime {n} {
 	return ""
 }
 
+#
+# Telemaster_consumption takes the mid and high bytes of a device's charge
+# consumption counter and combines them to create a charge consumption value
+# for display in the device list.
+#
+proc Telemaster_consumption {n} {
+	upvar #0 Telemaster_config config
+	upvar #0 Telemaster_info info
+
+	set ch [set info(dev$n\_charge_h)]
+	set cm [set info(dev$n\_charge_m)]
+	set uAd [expr {256.0 * ($cm + ($ch * 0x100))
+		* $info(runtime_tick_s)
+		/ $info(s_per_hr) / $info(hr_per_day)}]
+	set info(dev$n\_uAd) [format %.1f $uAd]
+
+	return ""
+}
 #
 # Telemetry_Monitor_monitor captures and interprets auxiliary messages from
 # telemetry sensors. Each such sensor has a two-byte identifier in which the
@@ -678,7 +697,7 @@ proc Telemaster_monitor {} {
 				Telemaster_runtime $n
 			}
 			
-			# Print version message.
+			# Print runtime message.
 			Telemaster_print "Runtime_H:\
 				id=$device_id value=$db ts=$ts $now_time"
 
@@ -690,8 +709,34 @@ proc Telemaster_monitor {} {
 				Telemaster_runtime $n
 			}
 			
-			# Print version message.
+			# Print runtime message.
 			Telemaster_print "Runtime_L:\
+				id=$device_id value=$db ts=$ts $now_time"
+
+		} elseif {$fa == $info(at_charge_h)} {
+
+			# Set the upper charge consumption counter byte in our version list
+			# and calculate a new charge consumption value in microamp-days
+			# using the mid and high bytes of the counter.
+			if {$n != 0} {
+				set info(dev$n\_charge_h) "$db"
+				Telemaster_consumption $n
+			}
+			
+			# Print charge consumption message.
+			Telemaster_print "Charge_H:\
+				id=$device_id value=$db ts=$ts $now_time"
+
+		} elseif {$fa == $info(at_charge_m)} {
+
+			# Set the mid charge consumption counter byte in our version list.
+			if {$n != 0} {
+				set info(dev$n\_charge_m) "$db"
+				Telemaster_consumption $n
+			}
+			
+			# Print charge consumption message.
+			Telemaster_print "Charge_M:\
 				id=$device_id value=$db ts=$ts $now_time"
 
 		} else {
@@ -758,6 +803,9 @@ proc Telemaster_draw_list {} {
 			set info(dev$n\_runtime_l) "0"
 			set info(dev$n\_runtime_h) "0"
 			set info(dev$n\_days) "?"
+			set info(dev$n\_charge_m) "0"
+			set info(dev$n\_charge_h) "0"
+			set info(dev$n\_uAd) "?"
 		}
 
 		set ff $f.dev$n
@@ -782,7 +830,7 @@ proc Telemaster_draw_list {} {
 			pack $ff.l$a $ff.$a -side left -expand 1
 		}
 
-		foreach {a c} {days 6} {
+		foreach {a c} {days 6 uAd 8} {
 			label $ff.l$a -text "$a\:" -fg $config(label_color)
 			label $ff.$a -textvariable Telemaster_info(dev$n\_$a) -width $c
 			pack $ff.l$a $ff.$a -side left -expand 1
@@ -857,9 +905,12 @@ proc Telemaster_remove {n} {
 	set info(dev_list) [lreplace $info(dev_list) $index $index]
 	unset info(dev$n\_id)
 	unset info(dev$n\_version)
-	unset info(dev$n\_runtime_l) "0"
-	unset info(dev$n\_runtime_h) "0"
+	unset info(dev$n\_runtime_l)
+	unset info(dev$n\_runtime_h)
+	unset info(dev$n\_charge_h)
+	unset info(dev$n\_charge_m)
 	unset info(dev$n\_days)
+	unset info(dev$n\_uAd)
 	
 	return ""
 }
@@ -888,6 +939,9 @@ proc Telemaster_add_device {} {
 	set info(dev$n\_runtime_l) "0"
 	set info(dev$n\_runtime_h) "0"
 	set info(dev$n\_days) "?"
+	set info(dev$n\_charge_h) "0"
+	set info(dev$n\_charge_m) "0"
+	set info(dev$n\_uAd) "?"
 	set info(dev$n\_version) "?"
 	
 	# Re-draw the sensor list.
@@ -954,6 +1008,9 @@ proc Telemaster_load_list {{fn ""}} {
 			set info(dev$n\_runtime_l) "0"
 			set info(dev$n\_runtime_h) "0"
 			set info(dev$n\_days) "?"
+			set info(dev$n\_charge_m) "0"
+			set info(dev$n\_charge_h) "0"
+			set info(dev$n\_uAd) "?"
 			set info(dev$n\_version) "?"	
 		}
 	} error_message]} {
@@ -1063,6 +1120,42 @@ proc Telemaster_entry {parent name label variable {width 9}} {
 }
 
 #
+# Telemaster_byte_test checks that argument "s" is a decimal, unsigned value in the
+# specified range, which is byte by default.
+#
+proc Telemaster_byte_test {s label {lo 0} {hi 255}} {
+	upvar #0 Telemaster_config config
+	upvar #0 Telemaster_info info
+	
+	if {![regexp {^[0-9]+$} $s]} {
+		error "$label must be decimal digits"
+	}
+	scan $s %d v
+	if {$v < $lo || $v > $hi} {
+		error "$label must be $lo to $hi"
+	}
+	return $v
+}
+
+#
+# Telemaster_addr_test checks that a string is a numeric address. The address
+# can be decimal or 0x-prefixed hex.
+#
+proc Telemaster_addr_test {s label} {
+	upvar #0 Telemaster_config config
+	upvar #0 Telemaster_info info
+	
+	if {[regexp -nocase {^0x([0-9a-f]+)$} $s -> digits]} {
+		scan $digits %x v
+	} elseif {[regexp {^[0-9]+$} $s]} {
+		scan $s %d v
+	} else {error "$label must be decimal or 0x-prefixed hex"}
+	if {$v < 0 || $v > 65535} {error "$label must be 0 to 65535"}
+	return $v
+}
+
+
+#
 # Telemaster_A3054_defaults defines the default values for a configuration of an 
 # A3054 IPT. Execute this procedure before opening the configurator.
 #
@@ -1071,18 +1164,24 @@ proc Telemaster_A3054_defaults {} {
 	upvar #0 Telemaster_info info
 	
 	if {[info exists info(A3054_initialized)]} {return ""}
+	set info(A3054_disabling_shift) "7"
+	set info(A3054_config_addr) "0x0100"
 	set info(A3054_initialized) "1"
 	set info(A3054_coupling) "DC"
-	set info(A3054_signals) {x1 x2 x3 x4 acc_x acc_y acc_z temperature}
+	set info(A3054_signals) {x1 x2 x3 x4 acc_x acc_y acc_z temperature pressure}
 	set info(A3054_adc_rates) {Off 64 128 256 512 1024}
 	set info(A3054_acc_rates) {Off 32 64 128 256}
 	set info(A3054_temp_rates) {Off 32 64 128 256 512 1024}
 	set info(A3054_temp_periods) {0.25 0.5 1 2 4 8 16}
+	set info(A3054_pressure_rates) {Off 32 64 128 256}
 	set info(A3054_impedance) "Off"
 	set info(A3054_imp_initial) "0"
 	set info(A3054_temperature_channel) "8"
 	set info(A3054_temperature_rate) "Off"
 	set info(A3054_temperature_measure) "2"
+	set info(A3054_pressure_channel) "9"
+	set info(A3054_pressure_rate) "Off"
+	set info(A3054_pressure_range) "1260"
 	foreach {i channel} "1 1 2 2 3 3 4 4" {
 		set info(A3054_x${i}_channel) $channel
 		set info(A3054_x${i}_rate) "64"
@@ -1099,6 +1198,12 @@ proc Telemaster_A3054_defaults {} {
 	set info(A3054_acc_osr) "0"
 	set info(A3054_acc_filter) "0.45-ODR"
 	set info(A3054_acc_source) "Filter"
+	set info(A3054_I_Q) "45"
+	set info(A3054_I_Nx) "2.5"
+	set info(A3054_I_Rx) "0.080"
+	set info(A3054_Fa) "0.005"
+	set info(A3054_I_Ra) "0.092"
+	set info(A3054_I_Ea) "5.0"
 	return ""
 }
 
@@ -1183,46 +1288,22 @@ proc Telemaster_A3054_panel {f} {
 		"Filter 100-Hz 100-Hz+1-Hz"
 	Telemaster_A3054_channels $a {acc_x acc_y acc_z} {X Y Z} $info(A3054_acc_rates)
 
+	set a [labelframe $right.pressure -text "Pressure Sensor"]
+	pack $a -fill x
+	Telemaster_entry $a pc "Channel (1-254)" \
+		Telemaster_info(A3054_pressure_channel)
+	Telemaster_menu $a pr "Transmit Rate (SPS)" \
+		Telemaster_info(A3054_pressure_rate) \
+		$info(A3054_pressure_rates)
+	Telemaster_menu $a fs "Full Scale (hPa)" \
+		Telemaster_info(A3054_pressure_range) "1260 4060"
+	
 	return ""
 }
 
 #
-# Telemaster_byte_test checks that argument "s" is a decimal, unsigned value in the
-# specified range, which is byte by default.
+# Telemaster_A3054_rates returns the permissable sample rates for a given signal.
 #
-proc Telemaster_byte_test {s label {lo 0} {hi 255}} {
-	upvar #0 Telemaster_config config
-	upvar #0 Telemaster_info info
-	
-	if {![regexp {^[0-9]+$} $s]} {
-		error "$label must be decimal digits"
-	}
-	scan $s %d v
-	if {$v < $lo || $v > $hi} {
-		error "$label must be $lo to $hi"
-	}
-	return $v
-}
-
-#
-# Telemaster_addr_test checks that a string is a numeric address. The address
-# can be decimal or 0x-prefixed hex.
-#
-proc Telemaster_addr_test {s label} {
-	upvar #0 Telemaster_config config
-	upvar #0 Telemaster_info info
-	
-	if {[regexp -nocase {^0x([0-9a-f]+)$} $s -> digits]} {
-		scan $digits %x v
-	} elseif {[regexp {^[0-9]+$} $s]} {
-		scan $s %d v
-	} else {error "$label must be decimal or 0x-prefixed hex"}
-	if {$v < 0 || $v > 65535} {error "$label must be 0 to 65535"}
-	return $v
-}
-
-#
-# The rate menus and the file codec use the same allowed rates.
 proc Telemaster_A3054_rates {signal} {
 	upvar #0 Telemaster_info info
 
@@ -1230,6 +1311,7 @@ proc Telemaster_A3054_rates {signal} {
 		x[1-4] {set rates $info(A3054_adc_rates)}
 		acc_* {set rates $info(A3054_acc_rates)}
 		temperature {set rates $info(A3054_temp_rates)}
+		pressure {set rates $info(A3054_pressure_rates)}
 	}
 	return $rates
 }
@@ -1248,8 +1330,15 @@ proc Telemaster_A3054_schedule {periods} {
 		set distinct [expr {min($period,[llength $signals])}]
 		set ordinal 0
 		foreach signal $signals {
-			set axis [expr {$signal >= 4 && $signal <= 6}]
-
+			# Accelerometer acquisition requires one I2C transaction.
+			# Pressure acquisition requires two.
+			set transactions 0
+			if {$signal >= 4 && $signal <= 6} {
+				set transactions 1
+			}
+			if {$signal == 8} {
+				set transactions 2
+			}
 			# Start evenly spaced for equal-rate signals. Try every phase,
 			# scoring the busiest affected tick and then the total load.
 			set preferred [expr {($ordinal % $distinct)*$period/$distinct}]
@@ -1262,8 +1351,8 @@ proc Telemaster_A3054_schedule {periods} {
 				set totalReads 0
 				set totalMessages 0
 				for {set t $phase} {$t < $cycle} {incr t $period} {
-					if {$axis} {
-						set r [lindex $reads $t]
+					if {$transactions} {
+						set r [expr {[lindex $reads $t]+$transactions}]
 						set peakReads [expr {max($peakReads,$r)}]
 						incr totalReads $r
 					}
@@ -1271,7 +1360,8 @@ proc Telemaster_A3054_schedule {periods} {
 					set peakMessages [expr {max($peakMessages,$m)}]
 					incr totalMessages $m
 				}
-				lappend candidates [list $peakReads $peakMessages $totalReads $totalMessages $phase]
+				lappend candidates [list $peakReads \
+					$peakMessages $totalReads $totalMessages $phase]
 			}
 			# Stable sorts put peak I2C load first, peak telemetry load
 			# second, and retain the preferred phase for equal scores.
@@ -1282,7 +1372,9 @@ proc Telemaster_A3054_schedule {periods} {
 			lset indices $signal [expr {$phase+1}]
 			for {set t $phase} {$t < $cycle} {incr t $period} {
 				lset messages $t [expr {[lindex $messages $t]+1}]
-				if {$axis} {lset reads $t [expr {[lindex $reads $t]+1}]}
+				if {$transactions} {
+					lset reads $t [expr {[lindex $reads $t]+$transactions}]
+				}
 			}
 		}
 	}
@@ -1316,10 +1408,11 @@ proc Telemaster_A3054_config {} {
 	upvar #0 Telemaster_config config
 	upvar #0 Telemaster_info info
 	
+	# Set up the biopotential channels and sample rates, using the period and
+	# the index to disable signals.
 	set b [lrepeat 64 0]
 	lset b 0 0x87
 	lset b 1 0x65
-	lset b 35 [expr {$info(A3054_coupling) eq "DC"}]
 	set periods {}
 	set offset 8
 	foreach signal $info(A3054_signals) {
@@ -1336,17 +1429,28 @@ proc Telemaster_A3054_config {} {
 	}
 
 	# Shift each ADC so its accumulated samples fill the 18-bit sum.
+	set shifts {}
 	foreach i {0 1 2 3} {
 		set period [lindex $periods $i]
 		set shift $info(A3054_disabling_shift)
 		if {$period} {
 			set shift [lsearch -exact {16 8 4 2 1} $period]
-			if {[info exists info(A3054_loaded_periods)] && $period == [lindex $info(A3054_loaded_periods) $i]} {
+			if {[info exists info(A3054_loaded_periods)] \
+					&& $period == [lindex $info(A3054_loaded_periods) $i]} {
 				set shift [lindex $info(A3054_loaded_shifts) $i]
 			}
 		}
-		lset b [expr {36+$i}] $shift
+		lappend shifts $shift
 	}
+	
+	# Pack the ADC shift values and coupling selection into
+	# the SX1X2 and SX3X4 firmware control register bytes.
+	lassign $shifts s1 s2 s3 s4
+	set dc [expr {$info(A3054_coupling) eq "DC"}]
+	lset b 35 [expr {$s1 | ($s2 << 3)}]
+	lset b 36 [expr {$s3 | ($s4 << 3) | ($dc << 6)}]
+
+	# Configure the automatic impedance measurement.
 	set mask 128
 	if {$info(A3054_impedance) ne "Off"} {
 		set n [lsearch -exact {1024 2048 4096 8192 16384 32768 65536 131072} \
@@ -1355,7 +1459,9 @@ proc Telemaster_A3054_config {} {
 		set mask [expr {(1 << ($n+1))-1}]
 	}
 	lset b 40 $mask
-	lset b 41 [Telemaster_byte_test $info(A3054_imp_initial) "Initial impedance measurement" 0 1]
+	lset b 41 [Telemaster_byte_test $info(A3054_imp_initial) \
+		"Initial impedance measurement" 0 1]
+	
 	# The panel uses seconds and configuration byte 42 counts quarter-seconds.
 	set seconds $info(A3054_temperature_measure)
 	if {$seconds ni $info(A3054_temp_periods)} {
@@ -1363,7 +1469,8 @@ proc Telemaster_A3054_config {} {
 	}
 	set measure [expr {int(4*$seconds)}]
 	lset b 42 $measure
-	if {[info exists info(A3054_loaded_periods)] && $periods eq $info(A3054_loaded_periods)
+	if {[info exists info(A3054_loaded_periods)] \
+			&& $periods eq $info(A3054_loaded_periods)
 			&& $measure == $info(A3054_loaded_measure)} {
 		set indices $info(A3054_loaded_indices)
 		set timer $info(A3054_loaded_timer)
@@ -1371,6 +1478,7 @@ proc Telemaster_A3054_config {} {
 		lassign [Telemaster_A3054_schedule $periods] indices timer
 	}
 	set offset 10
+	
 	# Older files may have a nonzero index for a disabled signal.
 	foreach index $indices period $periods {
 		if {!$period} {set index 0}
@@ -1393,16 +1501,87 @@ proc Telemaster_A3054_config {} {
 	lset b 45 [expr {$mode | ($osr << 5) | $fc}]
 	lset b 46 [expr {$odr | ($osr << 4) | ($range << 6)}]
 	lset b 47 [expr {[dict get $sources $info(A3054_acc_source)] << 2}]
+	
 	# Preserve device register settings that the panel represents with a
 	# single control (for example, the two mode-specific OSR fields).
-	set controls [list $info(A3054_acc_mode) $info(A3054_acc_range) $info(A3054_acc_odr) \
+	set controls [list $info(A3054_acc_mode) \
+		$info(A3054_acc_range) $info(A3054_acc_odr) \
 		$osr $info(A3054_acc_filter) $info(A3054_acc_source)]
-	if {[info exists info(A3054_loaded_controls)] && $controls eq $info(A3054_loaded_controls)} {
+	if {[info exists info(A3054_loaded_controls)] \
+			&& $controls eq $info(A3054_loaded_controls)} {
 		lassign $info(A3054_loaded_registers) c0 c1 c2
 		lset b 45 $c0
 		lset b 46 $c1
 		lset b 47 $c2
 	}
+	
+	# Configure the LPS28DFW for one-shot operation with
+	# four-conversion averaging and block data update.
+	# When pressure telemetry is disabled, leave the
+	# sensor in power-down mode.
+	if {[lindex $periods 8]} {
+		set ranges [dict create 1260 0 4060 1]
+		set fs [dict get $ranges $info(A3054_pressure_range)]
+		lset b 48 0
+		lset b 49 [expr {0x09 | ($fs << 6)}]
+	}
+	
+	# Calculate the operating current in microamps from the
+	# enabled signals and accelerometer operating frequency.
+	set Nx 0
+	set Rx 0
+	set Ra 0
+	set Fa 0
+
+	foreach period [lrange $periods 0 3] {
+		if {$period} {
+			incr Nx
+			incr Rx [expr {1024 / $period}]
+		}
+	}
+
+	# Determine the accelerometer operating frequency.
+	switch $info(A3054_acc_mode) {
+		Sleep     {set Fa 0}
+		Low-Power {set Fa 25}
+		Normal    {set Fa $info(A3054_acc_odr)}
+	}
+
+	# Count accelerometer coordinate readouts only when
+	# the accelerometer is awake.
+	if {$Fa > 0} {
+		foreach period [lrange $periods 4 6] {
+			if {$period} {
+				incr Ra [expr {1024 / $period}]
+				incr Rx [expr {1024 / $period}]
+			}
+		}
+	}
+
+	# Include temperature and pressure transmission.
+	foreach period [lrange $periods 7 8] {
+		if {$period} {
+			incr Rx [expr {1024 / $period}]
+		}
+	}
+	
+	set Ia [expr {round(
+		$info(A3054_I_Q)
+		+ $info(A3054_I_Nx)*$Nx
+		+ $info(A3054_I_Rx)*$Rx
+		+ $info(A3054_Fa)*$Fa
+		+ $info(A3054_I_Ra)*$Ra
+		+ $info(A3054_I_Ea)*($Fa > 0)
+	)}]
+	
+	Telemaster_print "Maximum current consumption of this\
+		A3054 configuration is $Ia uA."
+	
+	# Store the operating current as a sixteen-bit
+	# big-endian integer in units of microamp.
+	lset b 37 [expr {($Ia >> 8) & 255}]
+	lset b 38 [expr {$Ia & 255}]	
+
 	return $b
 }
 
@@ -1441,8 +1620,13 @@ proc Telemaster_A3054_load {} {
 		Telemaster_print "ERROR: Expected 64 configuration bytes with key 0x8765."
 		return ""
 	}
-	set q(A3054_coupling) [lindex {AC DC} [lindex $b 35]]
-	if {$q(A3054_coupling) eq ""} {error "Invalid ADC coupling"}
+	# Decode the packed ADC configuration registers.
+	lassign [lrange $b 35 36] sx1x2 sx3x4
+	if {($sx1x2 & 0xC0) || ($sx3x4 & 0x80)} {
+		error "Invalid ADC configuration registers"
+	}
+	set q(A3054_coupling) \
+		[lindex {AC DC} [expr {($sx3x4 >> 6) & 1}]]
 	set offset 8
 	set periods {}
 	set indices {}
@@ -1462,7 +1646,11 @@ proc Telemaster_A3054_load {} {
 		lappend indices $index
 		incr offset 3
 	}
-	set q(A3054_loaded_shifts) [lrange $b 36 39]
+	set q(A3054_loaded_shifts) [list \
+		[expr {$sx1x2 & 7}] \
+		[expr {($sx1x2 >> 3) & 7}] \
+		[expr {$sx3x4 & 7}] \
+		[expr {($sx3x4 >> 3) & 7}]]
 	foreach shift $q(A3054_loaded_shifts) {
 		if {$shift ni {0 1 2 3 4 7}} {error "Invalid ADC shift $shift"}
 	}
@@ -1508,6 +1696,18 @@ proc Telemaster_A3054_load {} {
 	set q(A3054_loaded_registers) [list $c0 $c1 $c2]
 	set q(A3054_loaded_controls) [list $q(A3054_acc_mode) $q(A3054_acc_range) $q(A3054_acc_odr) \
 		$q(A3054_acc_osr) $q(A3054_acc_filter) $q(A3054_acc_source)]
+
+	# Decode the LPS28DFW pressure sensor configuration.
+	# We support one-shot operation with four-conversion
+	# averaging and block data update.
+	lassign [lrange $b 48 49] p1 p2
+	set q(A3054_pressure_range) \
+		[lindex {1260 4060} [expr {($p2 >> 6) & 1}]]
+	if {[lindex $periods 8]} {
+		if {$p1 != 0 || $p2 ni {9 73}} {
+			error "Unsupported pressure sensor configuration"
+		}
+	}
 
 	Telemaster_print "Load complete, updating configuration panel."
 	array set info [array get q]
@@ -1564,9 +1764,12 @@ proc Telemaster_A3054_save {} {
 	foreach signal $info(A3054_signals) {
 		lappend labels $signal-channel $signal-period $signal-index
 	}
-	lappend labels Reserved Reserved Reserved DC-coupling X1-shift X2-shift X3-shift X4-shift \
-		Impedance-mask Initial-impedance Temp-measure-period Temp-timer-HI Temp-timer-LO \
-		ACC_CONFIG0 ACC_CONFIG1 ACC_CONFIG2
+	lappend labels SX1X2 SX3X4 Current-HI Current-LO Reserved \
+		Impedance-mask Initial-impedance Temp-measure-period \
+		Temp-timer-HI Temp-timer-LO \
+		ACC_CONFIG0 ACC_CONFIG1 ACC_CONFIG2 \
+		PRESS_CTRL_REG1 PRESS_CTRL_REG2 \
+		PRESS_BUFFER_XL PRESS_BUFFER_L PRESS_BUFFER_H
 	set fd [LWDAQ_put_file_name $config(config_file)]
 	if {$fd == ""} {return ""}
 	set config(config_file) $fd

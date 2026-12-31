@@ -122,7 +122,7 @@ proc SCT_Check_set_frequencies {{print 0}} {
 	
 	if {$print} {
 		foreach f $config(frequencies) {
-			LWDAQ_print $info(text) "$f" green
+			LWDAQ_print $info(text) "[format %.1f $f]" green
 		}
 	}
 	return ""
